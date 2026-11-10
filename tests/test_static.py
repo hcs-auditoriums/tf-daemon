@@ -105,11 +105,13 @@ SCRIPTS = [
     "rf.js",
     "qlxd.js",
     "record.js",
+    "mix.js",
     "desk.js",
     "config.js",
     "settings.js",
     "keys.js",
     *sorted(f"audio/{p.name}" for p in (STATIC / "audio").glob("*.js")),
+    *sorted(f"mix/{p.name}" for p in (STATIC / "mix").glob("*.js")),
     *sorted(f"desk/{p.name}" for p in (STATIC / "desk").glob("*.js")),
 ]
 
@@ -161,18 +163,18 @@ def test_page_imports_resolve():
             dest = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
             assert dest in sources, f"{name} imports missing {target}"
             reached.add(posixpath.basename(dest))
-    assert reached == {"common.js", "keys.js", "settings.js", *(p.name for d in ("audio", "desk") for p in (STATIC / d).glob("*.js"))}
+    assert reached == {"common.js", "keys.js", "settings.js", *(p.name for d in ("audio", "mix", "desk") for p in (STATIC / d).glob("*.js"))}
 
 
 @pytest.mark.parametrize(
-    ("page", "script"), [("index", "app"), ("rf", "rf"), ("qlxd", "qlxd"), ("record", "record"), ("desk", "desk"), ("config", "config")]
+    ("page", "script"), [("index", "app"), ("rf", "rf"), ("qlxd", "qlxd"), ("record", "record"), ("mix", "mix"), ("desk", "desk"), ("config", "config")]
 )
 def test_pages_load_as_modules(page, script):
     html = (STATIC / f"{page}.html").read_text(encoding="utf-8")
     assert f'<script type="module" src="/static/{script}.js"></script>' in html
 
 
-@pytest.mark.parametrize("page", ["index.html", "rf.html", "qlxd.html", "record.html", "desk.html", "config.html"])
+@pytest.mark.parametrize("page", ["index.html", "rf.html", "qlxd.html", "record.html", "mix.html", "desk.html", "config.html"])
 def test_every_page_has_tab_shortcuts(page):
     html = (STATIC / page).read_text(encoding="utf-8")
     assert '<script type="module" src="/static/keys.js"></script>' in html and 'class="tabs"' in html
