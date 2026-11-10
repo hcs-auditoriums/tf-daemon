@@ -713,7 +713,9 @@ main:has(.vocal-panel:not([hidden]), .strip-panel:not([hidden])) .ring-list { ri
 .sp-body { display: flex; flex-direction: column; gap: 12px; }
 .sp-note { margin: 0; color: var(--muted); }
 .sp-foot { font-size: var(--t-xs); }
-.sp-error { margin: 0; color: var(--bad); }
+.sp-status.bad { color: var(--bad); }
+.sp-more { display: flex; flex-direction: column; gap: 12px; }
+.sp-more > summary { color: var(--muted); }
 .sp-switches, .sp-seg { display: flex; gap: 4px; }
 .sp-toggle { font-weight: 600; color: var(--muted); min-width: 44px; }
 .sp-toggle.danger[aria-pressed="true"] { color: #fff; background: var(--bad-bg); }
