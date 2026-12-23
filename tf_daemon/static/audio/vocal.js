@@ -1,7 +1,7 @@
 // Vocal EQ assist: the mic-check panel and its suggested-EQ overlay.
 
 import { eqAvailable, eqHalf, eqY } from "./eq.js";
-import { H, PAD, W, xOf } from "./plot.js";
+import { cornerReserve, H, PAD, W, xOf } from "./plot.js";
 import { micKey, openRingoutSetup, styleKey } from "./ringout.js";
 import { $, C, color, ctx, el, fmtHz, loadInt, loadStr, quietRender, save, state } from "./shared.js";
 
@@ -73,9 +73,9 @@ function choiceItems(row) {
   const c = micChoice();
   const mic = pick(vocal.mic_types, c.mic, micKey, "Mic type: where the capsule sits");
   const style = pick(vocal.eq_styles, c.style, styleKey, "What the voice should end up like");
-  const lbl = (text, s) => { const l = el("label", "vp-check"); l.append(text, s); return l; };
+  const lbl = (text, s) => { const l = el("label", "vp-pick"); l.append(text, s); return l; };
   const note = (vocal.mic_types.find((m) => m.id === c.mic) || {}).note;
-  return [row(lbl("Mic ", mic), lbl("EQ for ", style)), el("p", "vp-note", note || "")];
+  return [row(lbl("Mic", mic), lbl("EQ for", style)), el("p", "vp-note", note || "")];
 }
 
 // One request at a time from the panel: a double click doesn't send it twice.
@@ -135,13 +135,11 @@ function vocalItems() {
   if (vocal.inputs && !vocal.inputs.includes(state.input)) {
     items.push(el("p", "vp-note", `${label} isn't one of the vocal mics (vocal.inputs).`));
   } else if (!s) {
-    items.push(el("p", "", "Have the person talk normally into this mic, at their usual distance, for about "
-                            + `${Math.round(vocal.listen_s)} s (reading a passage works well).`));
+    items.push(el("p", "", `Have the person talk normally into this mic for about ${Math.round(vocal.listen_s)} s.`));
     items.push(...choiceItems(row));
     items.push(row(button("Start listening", () => vocalPost("start", micChoice()), true),
                    button("Listen live", () => vocalPost("start", { live: true, ...micChoice() }))));
-    items.push(el("p", "vp-note", "Live keeps listening while they talk, updates the suggestion every few "
-                                  + "seconds, and checks that the voice reaches the mains."));
+    items.push(el("p", "vp-note", "Live keeps updating the suggestion as they talk."));
   } else if (s.state === "live") {
     items.push(el("p", "vp-live", `● Live · heard ${s.speech_s.toFixed(0)} s of speech`
                                   + (s.f0_hz ? ` · voice pitch ≈ ${Math.round(s.f0_hz)} Hz` : "")));
@@ -182,8 +180,8 @@ function vocalItems() {
   const key = String(state.input);
   if (vocal.ringout_allowed) {
     items.push(el("h4", "vp-sub", "Ring out"));
-    items.push(el("p", "vp-note", "Let the software raise the gain until the mics ring, notch the rings and set "
-                                  + "safe fader levels (and then the tone, live). Mute & cancel stays on screen."));
+    items.push(el("p", "vp-note", "Raises the gain until the mics ring, notches the rings and sets safe fader levels. "
+                                  + "Mute & cancel stays on screen."));
     items.push(row(button("Ring out…", () => openRingoutSetup(vocal))));
   }
   if (vocal.auto_allowed) items.push(...autoItems(label, key, row, button));
@@ -203,7 +201,7 @@ function vocalItems() {
   }
   if (vocal.undo && vocal.undo[key]) items.push(row(button("Undo apply", () => vocalDesk("undo", label))));
   items.push(el("p", "vp-foot", vocal.can_write
-    ? "The desk is changed only when you press Apply and confirm; Undo puts back what it replaced."
+    ? "The desk changes only after you confirm. Undo puts back what it replaced."
     : "Suggestions only: nothing is changed on the desk."));
   return items;
 }
@@ -320,14 +318,15 @@ export function drawVocal() {
     ctx.globalAlpha = 0.5; ctx.strokeStyle = C.vocal; ctx.setLineDash([2, 4]); ctx.lineWidth = 1;
     const y0 = Math.round(y(0)) + 0.5;
     ctx.beginPath(); ctx.moveTo(PAD.l, y0); ctx.lineTo(W - PAD.r, y0); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = C.vocal; ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    ctx.fillStyle = C.vocal; ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle";
     const step = eqHalf() > 40 ? 12 : 6, edge = Math.floor((eqHalf() - 2) / step) * step;
-    for (let db = edge; db >= -edge; db -= step) ctx.fillText(`${db > 0 ? "+" : ""}${db}`, W - PAD.r - 4, y(db));
+    const clear = top + cornerReserve().h + 8;   // under the sidebar button
+    for (let db = edge; db >= -edge; db -= step) if (y(db) >= clear) ctx.fillText(`${db > 0 ? "+" : ""}${db}`, W - PAD.r - 4, y(db));
     ctx.globalAlpha = 1;
   }
   line(r.points, r.deviation, C.vocal, [], 1, 0.45);          // why: the voice vs reference speech
   line(r.curve_freqs, r.curve, C.vocal, [7, 4], 2.5, 1);      // what: the suggested EQ
-  ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+  ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
   ctx.fillStyle = C.vocal;
   ctx.fillText(`suggested EQ (dashed)${deskEq ? " · desk EQ in green" : ""}`, PAD.l + 6, bot - 30);
   ctx.globalAlpha = 0.6;

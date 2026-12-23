@@ -117,7 +117,7 @@ export function drawWaterfall() {
   c.restore();
 
   // Time scale on the left: 0 s at the top.
-  c.font = "11px system-ui, sans-serif"; c.fillStyle = C.muted;
+  c.font = "12px system-ui, sans-serif"; c.fillStyle = C.muted;
   c.textAlign = "right"; c.textBaseline = "middle";
   const step = [1, 2, 5, 10, 15, 30, 60, 120].find((s) => state.wfSpan / s <= Math.max(2, ph / 40)) || 60;
   for (let t = 0; t <= state.wfSpan + 1e-9; t += step) {

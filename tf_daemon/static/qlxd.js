@@ -115,7 +115,7 @@ function ago(ts) {
 // (battery bars and RF present), so either one counts.
 const hasTx = (r) => !!r.tx_type || r.batt_bars != null;
 
-// Severity drives the card's left border: battery and RF problems.
+// Severity drives the card's border: battery and RF problems.
 function severity(r) {
   if (!r.online) return "offline";
   if (!hasTx(r)) return "idle";
@@ -177,7 +177,7 @@ function cardHtml(r) {
       meter("Audio", "audio", live ? r.audio_dbfs : null, AUDIO_MIN, AUDIO_MAX, "dBFS")
     : "";
   const foot = r.online
-    ? `<span>${esc(r.tx_type || "")}${r.tx_rf_power ? ` · ${esc(r.tx_rf_power)} power` : ""}</span><span>${esc(r.host)}</span>`
+    ? `<span>${esc(r.tx_type || "")}${r.tx_rf_power ? ` · ${esc(r.tx_rf_power.toLowerCase())} power` : ""}</span><span>${esc(r.host)}</span>`
     : `<span class="err" title="${esc(r.error)}">Offline${r.last_seen ? ` · seen ${ago(r.last_seen)}` : ""}${r.error ? ` · ${esc(r.error)}` : ""}</span><span>${esc(r.host)}</span>`;
   return `<article class="card ${sev}">` +
     `<div class="card-head"><span class="card-name" title="${esc(name)}">${esc(name)}</span>${badges}</div>` +

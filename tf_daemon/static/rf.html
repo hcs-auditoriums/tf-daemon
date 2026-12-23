@@ -15,33 +15,33 @@
       <div id="conn" class="conn" title="Connection">connecting…</div>
     </div>
   </header>
-  <div class="toolbar">
-    <div class="controls">
+  <div class="toolbar rf-bar">
+    <div class="rf-main">
       <button id="connect" type="button">Connect</button>
-      <div class="group">
-        <label>Start <input type="number" id="start" step="0.1" min="0" max="15000"> MHz</label>
-        <label>Stop <input type="number" id="stop" step="0.1" min="0" max="15000"> MHz</label>
-        <label>Points <input type="number" id="points" class="narrow" step="1" min="2" max="450"></label>
-        <label>RBW <select id="rbw"></select></label>
-        <label>Interval <input type="number" id="interval" class="narrow" step="0.1" min="0.1" max="60"> s</label>
-        <button id="scan" type="button" disabled>Start sweep</button>
-      </div>
-      <div class="group">
-        <label><input type="checkbox" id="show-peak" checked> Peak hold</label>
-        <label><input type="checkbox" id="show-wf" checked> Waterfall</label>
-        <span class="group" id="rx-controls" hidden>
-          <label title="Frequencies reported by the Shure QLX-D receivers (Wireless page)">
-            <input type="checkbox" id="show-rx" checked> Receivers</label>
-          <button id="fit-rx" type="button" title="Set Start/Stop to span all known receivers">Fit to receivers</button>
-        </span>
-        <label>Range
+      <button id="scan" type="button" disabled>Start sweep</button>
+      <button id="rf-more" class="rf-more" type="button" aria-expanded="false" aria-controls="rf-settings">Settings</button>
+    </div>
+    <div class="rf-settings" id="rf-settings">
+      <div class="rf-fields">
+        <label class="field"><span>Start (MHz)</span><input type="number" id="start" step="0.1" min="0" max="15000"></label>
+        <label class="field"><span>Stop (MHz)</span><input type="number" id="stop" step="0.1" min="0" max="15000"></label>
+        <label class="field"><span>Points</span><input type="number" id="points" step="1" min="2" max="450"></label>
+        <label class="field"><span>RBW</span><select id="rbw"></select></label>
+        <label class="field"><span>Interval (s)</span><input type="number" id="interval" step="0.1" min="0.1" max="60"></label>
+        <label class="field"><span>Range (dBm)</span>
           <select id="range">
-            <option value="-120,-20">−120…−20 dBm</option>
-            <option value="-100,-10" selected>−100…−10 dBm</option>
-            <option value="-80,0">−80…0 dBm</option>
+            <option value="-120,-20">−120…−20</option>
+            <option value="-100,-10" selected>−100…−10</option>
+            <option value="-80,0">−80…0</option>
           </select>
         </label>
+        <button id="fit-rx" type="button" title="Set Start/Stop to span all known receivers" hidden>Fit to receivers</button>
+      </div>
+      <div class="rf-show">
+        <label class="check"><input type="checkbox" id="show-peak" checked> Peak hold</label>
         <button id="reset-peak" type="button" disabled>Reset peak</button>
+        <label class="check"><input type="checkbox" id="show-wf" checked> Waterfall</label>
+        <label class="check" id="rx-controls" title="Frequencies reported by the Shure QLX-D receivers (Wireless page)" hidden><input type="checkbox" id="show-rx" checked> Receivers</label>
       </div>
     </div>
   </div>

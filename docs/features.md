@@ -92,7 +92,8 @@ time, plus whatever input someone is viewing. A ring shows up as:
   in the worst one's colour.
 - a **dot on the channel tile** of the input it comes from (red for feedback).
 - the **Rings list** (top right of the spectrum), one line per ring: frequency, how
-  often it came back (`×3`), the nearest 1/3-octave **GEQ band** to pull down, the
+  often it came back (`×3`), the nearest 1/3-octave **GEQ band** to pull down (a
+  past ring's is in its details), the
   input it comes from (`← Pastor`) and when. Tap a line for the details: every input
   that heard it (the mains, which hear every ring, are only mentioned) and the inputs
   feeding it. **Ignore** stops reporting a frequency (a steady tone that isn't

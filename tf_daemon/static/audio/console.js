@@ -114,6 +114,8 @@ const scaleFit = new ResizeObserver(([entry]) => {
   }
 });
 
+const eqFit = new ResizeObserver(() => drawPanelEq());   // the EQ thumbnail
+
 // ------------------------------------------------------------------ fader / ON from the page
 
 // Writable when the desk lets faders be written and this input carries an input channel
@@ -305,7 +307,9 @@ export function renderPanel() {
     items.push(stripTools());
     const head = el("div", "cp-head");
     head.style.setProperty("--ch", TF_COLORS[String(v("Label/Color") || "").toLowerCase()] || "var(--border)");
-    head.append(el("span", "cp-name", v("Label/Name") || ch.source), el("span", "cp-src", `${ch.source} · USB ${ch.index + 1}`));
+    const src = el("span", "cp-src", ch.source);
+    src.append(el("span", "cp-usb", ` · USB ${ch.index + 1}`));
+    head.append(el("span", "cp-name", v("Label/Name") || ch.source), src);
 
     const writable = faderWritable();
     refs.onWritable = writable;
@@ -342,6 +346,7 @@ export function renderPanel() {
       const info = el("div", "cp-eqrow");
       info.append(refs.eqInfo, prof);  // its summary, and Profiles opening over the strip
       eqSec.append(refs.eqCanvas, info);
+      eqFit.observe(refs.eqCanvas);
       items.push(eqSec);
     }
 
@@ -461,11 +466,13 @@ export function drawPanelEq() {
   g.strokeStyle = C.gridStrong;
   g.beginPath(); g.moveTo(0, Math.round(y(0)) + 0.5); g.lineTo(w, Math.round(y(0)) + 0.5); g.stroke();
   g.fillStyle = C.muted;
-  g.font = "9px system-ui, sans-serif";
+  g.font = "10px system-ui, sans-serif";
   g.textBaseline = "bottom"; g.textAlign = "left";
-  for (const f of PEQ_GRID_F) if (x(f) > 0 && x(f) < w - 14) g.fillText(fmtF0(f), x(f) + 2, h - 1);
-  g.textBaseline = "top";
-  g.fillText(`±${range} dB`, 2, 1);
+  if (w >= 120) {   // a tablet's is too small for labels: just the curve
+    for (const f of PEQ_GRID_F) if (x(f) > 0 && x(f) < w - 14) g.fillText(fmtF0(f), x(f) + 2, h - 1);
+    g.textBaseline = "top";
+    g.fillText(`±${range} dB`, 2, 1);
+  }
   if (!eq || !d.freqs.length) return;
 
   // Curve (clipped by the canvas), shaded to 0 dB when the EQ is on, dashed when off.
@@ -496,8 +503,6 @@ export function drawPanelEq() {
   }
   g.globalAlpha = 1;
 }
-
-new ResizeObserver(() => drawPanelEq()).observe($("console-panel"));
 
 // Two controls, one setting: Show > Console sidebar and the icon on the plot.
 function setShowConsole(on) {

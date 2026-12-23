@@ -49,9 +49,11 @@ async function loadInfo() {
 async function checkForUpdates() {
   $("latest").textContent = "checking…";
   setMsg("update-msg", "");
+  $("update").classList.remove("primary");   // stands out only when there is an update
   try {
     const r = await api("POST", "/api/system/check");
     $("latest").textContent = `${short(r.latest)} on ${info ? info.branch : "the branch"}` + (r.up_to_date ? " (up to date)" : " (update available)");
+    $("update").classList.toggle("primary", !r.up_to_date);
   } catch (e) {
     $("latest").textContent = "couldn't check";
     setMsg("update-msg", e.message, true);

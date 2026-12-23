@@ -48,10 +48,10 @@ const RX_REFRESH_MS = 10000;
 async function fetchReceivers() {
   try {
     const res = await fetch("/api/qlxd/frequencies");
-    if (res.status === 404) { $("rx-controls").hidden = true; return; }
+    if (res.status === 404) { $("rx-controls").hidden = $("fit-rx").hidden = true; return; }
     const data = await res.json();
     state.receivers = (data.receivers || []).filter((r) => r.frequency_mhz != null);
-    $("rx-controls").hidden = false;
+    $("rx-controls").hidden = $("fit-rx").hidden = false;
     $("fit-rx").disabled = !state.receivers.length;
     state.dirty = true;
   } catch { /* server unreachable: keep the last list */ }
@@ -207,6 +207,11 @@ $("scan").onclick = () => {
   if (state.snap && state.snap.scanning) post("/api/rf/scan/stop");
   else post("/api/rf/scan/start", readInputs());
 };
+// A phone: the sweep's settings fold behind this button (style.css).
+$("rf-more").onclick = () => {
+  const open = document.querySelector(".rf-bar").classList.toggle("open");
+  $("rf-more").setAttribute("aria-expanded", String(open));
+};
 $("reset-peak").onclick = () => post("/api/rf/reset-peak");
 $("show-peak").onchange = (e) => { state.showPeak = e.target.checked; state.dirty = true; };
 $("show-wf").onchange = (e) => { state.showWf = e.target.checked; $("wf-pane").hidden = !state.showWf; };
@@ -256,7 +261,7 @@ function niceStep(span, target) {
 
 function drawGrid() {
   const { start_hz: f0, stop_hz: f1 } = state.sweep;
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.lineWidth = 1;
   ctx.fillStyle = C.muted;
   ctx.strokeStyle = C.gridStrong;

@@ -45,10 +45,39 @@ def test_ring_list_rows_are_one_line_and_open_for_details(page):
     alert.click()
     row = page.locator("#ring-list .rl-row").first
     row.wait_for(timeout=3000)
-    assert row.bounding_box()["height"] < 40  # one line: frequency, count, GEQ band, from, when
+    assert row.bounding_box()["height"] < 40  # one line: frequency, count, from, when, Ignore
     row.locator(".rl-more").click()
     page.locator("#ring-list .rl-row.open .rl-sub").first.wait_for(timeout=2000)  # "Heard on …"
     assert page.locator("#ring-list .rl-row.open .rl-sub").first.inner_text().startswith("Heard on ")
+
+
+# Rows whose Ignore button leaves the list's box, or isn't on the frequency's line.
+IGNORE_ASTRAY = """() => { const box = document.getElementById('ring-list').getBoundingClientRect();
+    return [...document.querySelectorAll('#ring-list .rl-row')].filter(r => {
+        const b = r.querySelector('.rl-ignore').getBoundingClientRect(), f = r.querySelector('.rl-freq').getBoundingClientRect();
+        return b.left < box.left || b.right > box.right || Math.abs((b.top + b.bottom - f.top - f.bottom) / 2) > 12;
+    }).map(r => r.textContent); }"""
+
+
+@pytest.mark.parametrize("size", [(1440, 900), (390, 844)], ids=["desktop", "phone"])
+def test_ring_rows_keep_ignore_on_their_line(page, size):
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    open_page(page, "/")
+    page.locator("#ring-list .rl-row .rl-ignore").first.wait_for(timeout=15000)
+    assert page.evaluate(IGNORE_ASTRAY) == []
+
+
+def test_sidebar_button_keeps_clear_of_the_ring_labels(page):
+    open_page(page, "/")
+    page.locator("#console-btn").wait_for(state="visible", timeout=8000)
+    page.wait_for_function("window.tfRingLabels && document.querySelector('#channels .ch-chip')", timeout=8000)
+    # A ring at the top of the range: its label would be in the corner.
+    label = "window.tfRingLabels([{freq: 19000, kind: 'sustained', count: 3, active: true}])[0]"
+    page.wait_for_function(f"{label}.x > 100", timeout=8000)
+    lab, plot = page.evaluate(label), page.locator("#spectrum").bounding_box()
+    assert plot["x"] + lab["x"] + lab["w"] <= page.locator("#console-btn").bounding_box()["x"]
+    page.set_viewport_size({"width": 390, "height": 844})  # a phone: not over the plot at all (Show > Console sidebar)
+    page.locator("#console-btn").wait_for(state="hidden", timeout=3000)
 
 
 def test_channel_tiles_show_the_desk(page):
@@ -88,6 +117,21 @@ def test_sidebar_tool_row_fits_and_fader_is_centred(page):
     assert clipped == []
     track, on = page.locator(".cp-track").bounding_box(), page.locator(".cp-on").bounding_box()
     assert abs((track["x"] + track["width"] / 2) - (on["x"] + on["width"] / 2)) <= 2
+
+
+def test_ipad_fader_has_a_long_throw(browser):
+    # An iPad on its side in Safari: the browser's bars leave about 745 px.
+    ctx = browser.new_context(viewport={"width": 1180, "height": 745}, has_touch=True, is_mobile=True)
+    try:
+        pg = ctx.new_page()
+        open_page(pg, "/")
+        pg.locator("#console-panel .cp-eq").wait_for(timeout=10000)  # the whole strip, EQ included
+        pg.locator("#console-panel button.cp-on").wait_for(timeout=10000)
+        assert pg.locator(".cp-track").bounding_box()["height"] >= 250
+        assert pg.locator("#spectrum").bounding_box()["y"] <= 122  # slim rows above the plot
+        assert pg.locator("#console-panel").evaluate("e => e.scrollHeight <= e.clientHeight + 1")  # no scrolling
+    finally:
+        ctx.close()
 
 
 def test_phone_top_bar_hides_the_menus_behind_one_button(page):

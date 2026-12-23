@@ -56,7 +56,7 @@ Everything lives in `config.toml`; any missing key falls back to the defaults in
   channel names over Yamaha's remote control protocol and uses them as input
   labels (an explicit `[[channels]]` label still wins). The audio page also shows
   a **Console** sidebar (toggle with the icon at the top right of the plot or in the
-  **View** menu; stacks under the spectrum on narrow screens) for the shown input: a
+  **Show** menu, which is the only one on a phone; stacks under the spectrum on narrow screens) for the shown input: a
   skinny channel strip laid out like TF StageMix's, top to bottom its tool row (IN, EQ, GATE,
   COMP, SEND), EQ, pan, ON,
   the fader with its level, and the name in the channel's colour at the foot. It fits

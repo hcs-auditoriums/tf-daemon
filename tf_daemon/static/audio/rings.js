@@ -2,7 +2,7 @@
 
 import { channelTile } from "./console.js";
 import { paintChannelTiles, selectInput } from "./controls.js";
-import { H, PAD, W, xOf } from "./plot.js";
+import { cornerReserve, H, PAD, W, xOf } from "./plot.js";
 import { $, ctx, el, fmtHz, loadInt, save, state } from "./shared.js";
 
 // Ring events from the detector (tf_daemon/dsp/ring.py), for all analyzed inputs.
@@ -22,7 +22,7 @@ export const severity = (e) => (e.kind === "growing" ? "feedback"
 const fmtBand = (b) => (b >= 1000 ? `${+(b / 1000).toFixed(2)}k` : `${b}`);
 function ago(t) {
   const s = Math.max(0, Date.now() / 1000 - t);
-  return s < 60 ? `${Math.round(s)} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
+  return s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
 }
 
 export function onRings(msg) {
@@ -132,8 +132,9 @@ const isBus = (ch) => !!state.meta?.channels[ch]?.bus;
 const ringKey = (g) => Math.round(Math.log2(g.top.freq) * 24);  // a quarter-tone bucket: stays put as events come and go
 const expanded = new Set();   // rows opened for their details (ringKey)
 
-// One line per ring: severity, frequency, how often, the GEQ band, the input it came from, when.
-// A tap opens the details: every input that heard it and the ranked sources.
+// One line per ring: severity, frequency, how often, the GEQ band (a live one's), the input it
+// came from, when. A tap opens the details: every input that heard it, the GEQ band and the
+// ranked sources.
 function ringRow(g) {
   const e = g.top, sev = severity(e), active = g.events.some((x) => x.active), key = ringKey(g);
   const open = expanded.has(key);
@@ -152,7 +153,7 @@ function ringRow(g) {
   if (sev === "feedback") line.append(el("span", "rl-sev", "FEEDBACK"));
   const count = Math.max(...g.events.map((x) => x.count));
   if (count > 1) line.append(el("span", "rl-count", `×${count}`));
-  line.append(el("span", "rl-geq", `GEQ ${fmtBand(e.geq)}`));
+  if (active) line.append(el("span", "rl-geq", `GEQ ${fmtBand(e.geq)}`));
   const fed = g.events.find((x) => x.sources && x.sources.length);
   const from = fed ? fed.sources[0] : g.events.find((x) => !isBus(x.channel));
   if (from) {
@@ -160,13 +161,16 @@ function ringRow(g) {
     link.classList.add("rl-from");
     line.append(link);
   }
-  line.append(el("span", "rl-when", active ? "now" : ago(Math.max(...g.events.map((x) => x.last_seen)))));
+  const last = ago(Math.max(...g.events.map((x) => x.last_seen)));
+  const when = el("span", "rl-when", active ? "now" : last);
+  when.title = active ? "ringing now" : `last heard ${last} ago`;
+  line.append(when);
   const more = el("button", "rl-more", open ? "▾" : "▸");
   more.type = "button";
   more.setAttribute("aria-expanded", String(open));
   more.setAttribute("aria-label", open ? "Hide details" : "Details");
   more.onclick = (ev) => { ev.stopPropagation(); toggle(); };
-  const ign = el("button", "rl-btn", "Ignore");
+  const ign = el("button", "rl-btn rl-ignore", "Ignore");
   ign.type = "button";
   ign.title = "Not feedback (a steady tone): stop reporting this frequency";
   ign.onclick = (ev) => { ev.stopPropagation(); post("/api/audio/rings/ignore", { freq: e.freq }); };
@@ -179,6 +183,7 @@ function ringRow(g) {
     where.append("Heard on ");
     (mics.length ? mics : heard).forEach((x, i) => { if (i) where.append(", "); where.append(inputLink(x.label, x.channel, false)); });
     if (mics.length && buses) where.append(" and the mains");
+    where.append(` · GEQ ${fmtBand(e.geq)}`);
     row.append(where);
     if (fed) row.append(sourcesLine(fed));
   }
@@ -218,7 +223,6 @@ export function syncRingList() {
 // Markers on the spectrum for the input being shown (rings heard on it, or on the mains it
 // feeds): live rings solid, recent dashed.
 // Labels that would overlap share one ("3 rings 275–353 Hz", in the worst one's colour).
-const LABEL_RESERVE_R = 32;  // the console button's corner
 function shownRings() {   // this input's live rings and those of the last five minutes
   const now = Date.now() / 1000;
   const mine = state.rings.filter((e) => (e.channel === state.input || feedingInput(e) === state.input)
@@ -237,12 +241,12 @@ export function drawRingMarkers() {
     ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, H - PAD.b); ctx.stroke();
   }
   ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.lineWidth = 1;
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.textAlign = "left"; ctx.textBaseline = "top";
   for (const l of labelsFor(shown)) {
     ctx.globalAlpha = l.active ? 1 : 0.6;
     ctx.fillStyle = "rgba(13, 16, 20, 0.8)";
-    ctx.fillRect(l.x - 3, PAD.t + 1, l.w + 6, 15);
+    ctx.fillRect(l.x - 3, PAD.t + 1, l.w + 6, 16);
     ctx.fillStyle = l.color;
     ctx.fillText(l.text, l.x, PAD.t + 2);
   }
@@ -283,10 +287,11 @@ function fmtRange(lo, hi) {
   if (lo >= 1000) return `${+(lo / 1000).toFixed(2)}–${+(hi / 1000).toFixed(2)} kHz`;
   return `${fmtHz(lo)}–${fmtHz(hi)}`;
 }
-const labelsFor = (shown) => ringLabels(shown, (t) => ctx.measureText(t).width, PAD.l + 2, W - PAD.r - LABEL_RESERVE_R);
+// Clear of the sidebar button in the corner.
+const labelsFor = (shown) => ringLabels(shown, (t) => ctx.measureText(t).width, PAD.l + 2, W - PAD.r - cornerReserve().w - 6);
 // For the browser tests: the labels as drawn (canvas CSS px), or as they would be for ``events``.
 window.tfRingLabels = (events) => {
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   return labelsFor(events || (state.showRings ? shownRings() : []));
 };
 
@@ -304,4 +309,4 @@ function setShowRingList(on) {
 }
 $("show-ring-list").checked = state.showRingList;
 $("show-ring-list").onchange = (e) => setShowRingList(e.target.checked);
-setInterval(() => { if (state.rings.length) renderRings(); }, 5000);  // keep "x s ago" current
+setInterval(() => { if (state.rings.length) renderRings(); }, 5000);  // keep the ages current

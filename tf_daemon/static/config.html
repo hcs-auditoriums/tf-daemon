@@ -25,13 +25,12 @@
       </dl>
       <div class="controls">
         <button id="check" type="button">Check for updates</button>
-        <button id="update" type="button" class="primary">Update now</button>
+        <button id="update" type="button">Update now</button>
         <span id="update-msg" class="muted"></span>
       </div>
       <details class="cfg-more" id="try-ref">
         <summary>Run another branch or commit</summary>
-        <p class="muted">To try something out without merging it. <b>Update now</b> goes back to
-          <span id="main-branch">main</span>.</p>
+        <p class="muted"><b>Update now</b> goes back to <span id="main-branch">main</span>.</p>
         <div class="controls">
           <input id="ref" list="refs" type="text" spellcheck="false" autocomplete="off"
                  placeholder="branch name or commit id" aria-label="Branch or commit">
@@ -47,8 +46,7 @@
         <h2>Settings</h2>
         <input id="find" type="search" placeholder="Find a setting…" aria-label="Find a setting">
       </div>
-      <p class="muted">Each change is saved to <span id="config-path">config.toml</span> at once (its
-        comments kept) and applies after a restart.</p>
+      <p class="muted">Saved to <span id="config-path">config.toml</span> as you change it. Applies after a restart.</p>
       <div id="restart-bar" class="restart-bar" hidden>
         <span>Saved. Restart for the changes to apply.</span>
         <button id="restart" type="button" class="primary">Restart now</button>
@@ -60,7 +58,7 @@
     <section class="cfg-card">
       <details class="cfg-more" id="raw">
         <summary>Edit config.toml as text</summary>
-        <p class="muted">Everything, including the <code>[[channels]]</code> list. It is checked before it is saved.</p>
+        <p class="muted">The whole file, with the <code>[[channels]]</code> list. Checked before it is saved.</p>
         <textarea id="config" spellcheck="false" aria-label="config.toml"></textarea>
         <div class="controls">
           <button id="save" type="button" class="primary">Save</button>
