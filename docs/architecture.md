@@ -6,10 +6,15 @@ tf_daemon/
   wsgi.py          gunicorn entry point (env-var configured)
   app.py           Flask app factory; the one place modules are built and wired
   config.py        typed, validated, immutable Config (one dataclass per section)
-  modules.py       Module protocol: register(app, sock) / start / stop / status;
+  modules.py       Module protocol: register(app, sock) / start / stop / status,
+                   and optionally busy(): what a restart would cut short;
                    EngineModule, the base of the RF and QLX-D modules
   files.py         write_atomic: state and config files are replaced, never half-written
   hub.py           FrameHub: latest-value broadcast shared by the modules
+  activity.py      who changed what: each route that changes something, in plain words
+  people.py        which devices have a page open, and what they are called (/api/people)
+  pin.py           the optional PIN: without it a device can look but not change anything
+  sockets.py       websocket pings; a client that vanished is dropped, freeing its thread
   system.py        /config page: config.toml editing, restart, self-update (a branch or commit)
   config_edit.py   one setting at a time in config.toml (the /config page's settings form)
   vocal/           ── vocal EQ assist (everything it does lives here) ──
@@ -27,6 +32,7 @@ tf_daemon/
     profiles.py    named EQ profiles (per actor): save, recall, copy
     ports.py       what it needs from audio and the console (Protocols)
     ringout.py     ring-out: find each mic's feedback point, notch it, set safe faders
+    ringstate.py   what a ring-out tracks: each mic, and which pages are watching
     ringwatch.py   ring-out's fast watch on the mains
     module.py      VocalModule: wiring, /api/vocal routes
   audio/           ── the audio analysis module ──
@@ -92,10 +98,13 @@ tf_daemon/
   static/          rf.html + rf.js (RF), qlxd.html + qlxd.js (wireless),
                    record.html + record.js (recording),
                    mix.html + mix.js (the desk's buses, DCAs, mute groups, cue) with
-                   mix/geq.js (a bus's GEQ), mix/peq.js (a bus's PEQ) and mix/feed.js (WS /ws/tf5),
+                   mix/geq.js (a bus's GEQ), mix/peq.js (a bus's PEQ),
                    desk.html + desk.js + desk.css (scenes, recorder, FX, delay)
                    with desk/: scenes.js, recorder.js, effects.js, ui.js;
-                   config.html + config.js + settings.js (its settings form), keys.js (all pages: shortcuts, the / command palette), style.css;
+                   deskfeed.js (both: WS /ws/tf5, and no desk writes from a page that lost it);
+                   config.html + config.js + settings.js (its settings form), keys.js (all pages: shortcuts, the / command palette),
+                   people.js (all pages: who else is connected, who changed what),
+                   pin.js (the PIN's dialogs), style.css;
                    the page scripts are ES modules (no build step) sharing
                    common.js ($, el, storage, JSON POST / PUT, reconnecting websocket,
                    canvas sizing, the fader law)
@@ -105,7 +114,9 @@ tf_daemon/
                    controls.js (channel tiles), minimap.js (their scrolling
                    row and minimap), console.js (sidebar), eq.js (EQ overlay),
                    range.js, rings.js, vocal.js, waterfall.js, eqedit.js (EQ
-                   editing on the spectrum), eqbar.js (EQ toolbar), strip.js +
+                   editing on the spectrum), eqhistory.js (its undo / compare),
+                   eqbar.js (EQ toolbar), live.js (no desk writes from a page
+                   that lost the connection), strip.js +
                    dyngraph.js (gain / gate / comp / sends panel), profiles.js (EQ profiles),
                    ringout.js (ring-out dialog), meters.js (the desk's level meters),
                    commands.js (its shortcuts and palette commands)
@@ -126,7 +137,8 @@ Data flow:
 3. The frame is encoded as int16 centi-dB and published to a `FrameHub` that
    keeps only the latest frame.
 4. **WebSocket threads** (one per client) send each new frame. Slow clients
-   simply skip frames.
+   simply skip frames. A client that vanished (a phone out of range) is dropped in under
+   a minute (`sockets.py`), so it doesn't hold its thread.
 
 Feature areas are **modules** (`tf_daemon/modules.py`). The audio module owns
 its device, threads and routes (`/api/audio/*`, `/ws/audio`); the RF module owns
@@ -196,4 +208,6 @@ the reference:
 | RF | `/rf`, `/api/rf/*`, `WS /ws/rf` | `rf/module.py`; state format in `rf/engine.py` |
 | Recording | `/record`, `/api/record/*`, `WS /ws/record` | `record/module.py`; state format in `record/engine.py` |
 | Wireless (QLX-D) | `/qlxd`, `/api/qlxd/*`, `WS /ws/qlxd` | `qlxd/module.py`; state format in `qlxd/engine.py` |
+| Who is connected | `/api/people/*` | `people.py` (the changes: `activity.py`) |
+| PIN | `/api/pin`, `/api/pin/unlock` | `pin.py` |
 | Config, update | `/config`, `/api/system/*` | `system.py` |

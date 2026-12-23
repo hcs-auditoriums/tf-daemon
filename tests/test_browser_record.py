@@ -1,6 +1,5 @@
 """The Record page in a real (headless) browser, against the demo server: choosing inputs, a
-short take, its download and deletion (the server's takes go to a throwaway folder; fixtures in
-conftest.py)."""
+short take, its download and deletion (on a server of its own; fixtures in conftest.py)."""
 
 from __future__ import annotations
 
@@ -13,7 +12,7 @@ pytestmark = [pytest.mark.skipif(not live_url(), reason="TF_DAEMON_URL not set (
 pytest.importorskip("playwright.sync_api", reason="Playwright not installed (the dev image has it)")
 
 
-def test_record_a_take_and_download_it(page):
+def test_record_a_take_and_download_it(own_server, page):
     page.on("dialog", lambda d: d.accept())
     open_page(page, "/record")
     pastor = page.locator('.rec-input[data-input="0"]')

@@ -28,6 +28,14 @@ MAX_NAME = 40
 MAX_PROFILES = 200
 
 
+class ProfileExists(ValueError):
+    """A save under a name already taken, without ``replace``."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"there is already a profile called {name!r}")
+        self.name = name
+
+
 class ProfileStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -67,11 +75,14 @@ class ProfileStore:
             raise ValueError(f"no profile called {name!r}")
         return dict(p["values"])
 
-    def save(self, name: str, values: dict[str, Any], source: str | None) -> dict[str, Any]:
+    def save(self, name: str, values: dict[str, Any], source: str | None, replace: bool = False) -> dict[str, Any]:
+        """Save ``values`` as ``name``; over a profile already there only with ``replace``."""
         name = clean_name(name)
         if any(not isinstance(values.get(k), int) for k in PATHS):
             raise ValueError("couldn't read the channel's EQ from the desk")
         with self._lock:
+            if name in self._profiles and not replace:
+                raise ProfileExists(name)
             if name not in self._profiles and len(self._profiles) >= MAX_PROFILES:
                 raise ValueError(f"at most {MAX_PROFILES} profiles; delete some first")
             self._profiles[name] = {

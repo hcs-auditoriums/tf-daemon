@@ -8,10 +8,9 @@ from __future__ import annotations
 import pytest
 from helpers import live_url, open_page
 
-URL = live_url()
 pytest.importorskip("playwright.sync_api", reason="Playwright not installed (the dev image has it)")
 
-pytestmark = [pytest.mark.skipif(not URL, reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
+pytestmark = [pytest.mark.skipif(not live_url(), reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
 
 # Something each page shows once its data has arrived.
 READY = {

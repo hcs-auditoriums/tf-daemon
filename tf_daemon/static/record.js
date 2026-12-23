@@ -99,7 +99,10 @@ async function request(path, body) {
 async function toggle() {
   if (!snap || busy) return;
   if (!snap.recording) await request("/api/record/start", { inputs: chosen(), name: $("name").value });
-  else if (confirm("Stop recording?") && await request("/api/record/stop")) $("name").value = "";
+  else {
+    const { id } = snap.recording;   // the take being asked about: another may be recording by the answer
+    if (confirm("Stop recording?") && await request("/api/record/stop", { id })) $("name").value = "";
+  }
 }
 
 // ------------------------------------------------------------------ takes

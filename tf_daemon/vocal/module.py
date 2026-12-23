@@ -21,6 +21,12 @@ needs a confirmation).
 
 Each mic check / live session can name a mic type and an EQ style (targets.py).
 
+Several pages may be open at once, so each sends an id it made up ("page"). Starting or
+clearing where another page is listening (or left a suggestion) is refused with 409 and
+"taken": true unless the body has "replace": true. Only the page that started a ring-out,
+or one that asked to keep watching, keeps it running by polling (ringstate.py). A request
+without a page id counts as somebody else.
+
 Routes:
   GET  /api/vocal/status        sessions per input: state, progress, result
   POST /api/vocal/start         {"channel": n, "live": bool, "mic": id, "style": id}: start (or restart)
@@ -28,19 +34,24 @@ Routes:
                                 the mains; mic / style: targets.MIC_TYPES / EQ_STYLES (default: config)
   POST /api/vocal/stop          {"channel": n}: stop now and analyze what was heard
   POST /api/vocal/clear         {"channel": n}: forget the session
+                                start, clear, auto: also "page": id, "replace": bool (see above)
   POST /api/vocal/apply         {"channel": n, "confirm": true}: set the desk EQ to the suggestion
   POST /api/vocal/undo          {"channel": n, "confirm": true}: put back what apply replaced
   POST /api/vocal/auto          {"channel": n, "on": true, "confirm": true}: turn auto EQ on (needs
-                                vocal.auto_allowed); {"channel": n, "on": false}: off (no confirm needed)
+                                vocal.auto_allowed; already on: no change); {"channel": n, "on": false}: off (no confirm needed)
   POST /api/vocal/auto/undo     {"channel": n, "confirm": true}: off, and the EQ from before it was on
   GET  /api/vocal/profiles      saved EQ profiles: name, when, from which channel, a summary
-  POST /api/vocal/profiles/save   {"channel": n, "name": s}: save channel n's EQ as profile s
+  POST /api/vocal/profiles/save   {"channel": n, "name": s}: save channel n's EQ as profile s;
+                                  409 if the name is taken, unless "replace": true
   POST /api/vocal/profiles/recall {"channel": n, "name": s, "confirm": true}: put profile s on channel n
   POST /api/vocal/profiles/copy   {"channel": n, "from": m, "confirm": true}: copy channel m's EQ to n
   POST /api/vocal/profiles/delete {"name": s}
-  GET  /api/vocal/ringout       the ring-out session (also the page's heartbeat while one runs)
+  GET  /api/vocal/ringout       ?page=id: the ring-out session, with "mine" (this page started it) and
+                                "watching" (this page's polls keep it running)
   POST /api/vocal/ringout/start {"mics": [{"channel": n, "mic": id, "style": id}, ...], "tone": bool,
-                                "confirm": true}: ring out those mics (needs tf5.fader_write)
+                                "page": id, "confirm": true}: ring out those mics (needs tf5.fader_write)
+  POST /api/vocal/ringout/watch   {"page": id}: this page keeps watching too
+                                  watch, abort, unmute, finish also take "id": the ring-out meant
   POST /api/vocal/ringout/abort   MUTE & CANCEL: mute the session channels, put faders and EQ back
   POST /api/vocal/ringout/unmute  after abort: the on switches back as they were
   POST /api/vocal/ringout/finish  end it, keep the desk as it is now
@@ -60,12 +71,17 @@ from ..dsp.eq import eq_curve
 from .auto import PATHS, AutoEQ
 from .desk import DeskWriter
 from .ports import AudioInputs, DeskEQ, DeskFaders
-from .profiles import ProfileStore, changes_to, summary
+from .profiles import ProfileExists, ProfileStore, changes_to, summary
 from .ringout import RingOut
-from .session import MicChecks
+from .session import MicChecks, Taken
 from .targets import check, choices
 
 log = logging.getLogger(__name__)
+
+
+def page_id(value: Any) -> str | None:
+    """The id a page sent for itself, or None if it sent none."""
+    return value if isinstance(value, str) and 0 < len(value) <= 64 else None
 
 
 class VocalModule:
@@ -126,9 +142,9 @@ class VocalModule:
             raise ValueError("this input's EQ can't be read from the desk")
         return desk.eq_raw(index, PATHS)
 
-    def save_profile(self, index: int, name: Any) -> dict[str, Any]:
+    def save_profile(self, index: int, name: Any, replace: bool = False) -> dict[str, Any]:
         """Save input ``index``'s EQ as a profile (only reads the desk)."""
-        return self.profiles.save(name, self._raw_eq(index), self.engine.inputs[index].label)
+        return self.profiles.save(name, self._raw_eq(index), self.engine.inputs[index].label, replace)
 
     def recall_profile(self, index: int, name: Any) -> dict[str, Any]:
         """SET input ``index``'s EQ to a saved profile. Only from a person's confirmed request."""
@@ -204,9 +220,22 @@ class VocalModule:
         def status():
             return jsonify(self.snapshot())
 
+        def who() -> dict[str, Any]:
+            """The page asking, and whether its person said to replace another's session."""
+            body = request.get_json(silent=True) or {}
+            return {"page": page_id(body.get("page")), "replace": body.get("replace") is True}
+
+        def ringing(ch: int) -> bool:
+            return self.ringout is not None and ch in self.ringout.channels()
+
         def session_action(fn):
             try:
-                fn(channel_arg())
+                ch = channel_arg()
+                if ringing(ch):
+                    raise ValueError("a ring-out is running on this channel")
+                fn(ch)
+            except Taken as e:
+                return jsonify({"ok": False, "taken": True, "error": str(e)}), 409
             except ValueError as e:
                 return jsonify({"ok": False, "error": str(e)}), 400
             return jsonify({"ok": True})
@@ -221,7 +250,7 @@ class VocalModule:
                 )
             except ValueError as e:
                 return jsonify({"ok": False, "error": str(e)}), 400
-            return session_action(lambda ch: self.checks.start(ch, live=live, mic=mic, style=style))
+            return session_action(lambda ch: self.checks.start(ch, live=live, mic=mic, style=style, **who()))
 
         @bp.post("/stop")
         def stop():
@@ -229,7 +258,7 @@ class VocalModule:
 
         @bp.post("/clear")
         def clear():
-            return session_action(self.checks.clear)
+            return session_action(lambda ch: self.checks.clear(ch, **who()))
 
         def desk_write(fn):
             # Changes the desk: only with the page's explicit confirmation in the request.
@@ -261,7 +290,10 @@ class VocalModule:
         def profile_save():
             body = request.get_json(silent=True) or {}
             try:
-                return jsonify({"ok": True, **self.save_profile(channel_arg(), body.get("name"))})
+                saved = self.save_profile(channel_arg(), body.get("name"), body.get("replace") is True)
+                return jsonify({"ok": True, **saved})
+            except ProfileExists as e:
+                return jsonify({"ok": False, "exists": True, "name": e.name, "error": str(e)}), 409
             except (ValueError, OSError) as e:
                 return jsonify({"ok": False, "error": str(e)}), 400
 
@@ -296,9 +328,20 @@ class VocalModule:
                 except ValueError as e:
                     return jsonify({"ok": False, "error": str(e)}), 400
                 return jsonify({"ok": True})
-            if self.ringout is not None and channel_arg() in self.ringout.channels():
-                return jsonify({"ok": False, "error": "a ring-out is running on this channel"}), 400
-            return desk_write(self.auto.arm)
+            try:
+                ch = channel_arg()
+                if ringing(ch):
+                    raise ValueError("a ring-out is running on this channel")
+                live = any(i == ch and s.live and s.running for i, s in self.checks.sessions())
+                if not (live or who()["replace"] or self.auto.state(ch)["on"]):  # it starts live listening
+                    self.checks.check_taken(ch, who()["page"])
+            except Taken as e:
+                return jsonify({"ok": False, "taken": True, "error": str(e)}), 409
+            except ValueError as e:
+                return jsonify({"ok": False, "error": str(e)}), 400
+            reply = desk_write(self.auto.arm)
+            self.checks.adopt(ch, who()["page"])  # the listening it started is this page's
+            return reply
 
         @bp.post("/auto/undo")
         def auto_undo():
@@ -315,9 +358,14 @@ class VocalModule:
                 raise PermissionError("ring-out needs tf5.fader_write = true (and tf5.eq_write)")
             return self.ringout
 
+        def seen_by(page: str | None, status: dict[str, Any]) -> dict[str, Any]:
+            w = ro().watchers
+            return {**status, "mine": page is not None and page == w.starter, "watching": page in w.pages}
+
         def act(fn):
+            body = request.get_json(silent=True) or {}
             try:
-                return jsonify({"ok": True, **fn(ro())})
+                return jsonify({"ok": True, **seen_by(page_id(body.get("page")), fn(ro()))})
             except (ValueError, PermissionError) as e:
                 return jsonify({"ok": False, "error": str(e)}), 400
             except (ConnectionError, OSError) as e:
@@ -330,8 +378,14 @@ class VocalModule:
         def ringout_status():
             if self.ringout is None:
                 return jsonify({"allowed": False})
-            self.ringout.touch()  # the page is watching
-            return jsonify({"allowed": True, **self.ringout.status()})
+            page = page_id(request.args.get("page"))
+            self.ringout.touch(page)
+            return jsonify({"allowed": True, **seen_by(page, self.ringout.status())})
+
+        def meant() -> str | None:
+            """The id of the ring-out the page means; None: whichever runs."""
+            session = (request.get_json(silent=True) or {}).get("id")
+            return None if session is None else str(session)
 
         @bp.post("/ringout/start")
         def ringout_start():
@@ -339,6 +393,9 @@ class VocalModule:
             body = request.get_json(silent=True) or {}
             if body.get("confirm") is not True:
                 return jsonify({"ok": False, "error": 'a ring-out needs "confirm": true'}), 400
+            page = page_id(body.get("page"))
+            if page is None:  # nobody would be watching it
+                return jsonify({"ok": False, "error": 'a ring-out needs "page": reload this page'}), 400
             try:
                 mics = []
                 for m in body.get("mics") or []:
@@ -354,19 +411,26 @@ class VocalModule:
             except ValueError as e:
                 return jsonify({"ok": False, "error": str(e)}), 400
             tone = body.get("tone") is True
-            return act(lambda r: r.start(mics, tone))
+            return act(lambda r: r.start(mics, tone, page))
+
+        @bp.post("/ringout/watch")
+        def ringout_watch():
+            page = page_id((request.get_json(silent=True) or {}).get("page"))
+            if page is None:
+                return jsonify({"ok": False, "error": '"page" is missing'}), 400
+            return act(lambda r: r.keep_watching(page, meant()))
 
         @bp.post("/ringout/abort")
         def ringout_abort():  # mute & cancel: always allowed, no confirmation
-            return act(lambda r: r.abort())
+            return act(lambda r: r.abort(meant()))
 
         @bp.post("/ringout/unmute")
         def ringout_unmute():
-            return act(lambda r: r.unmute())
+            return act(lambda r: r.unmute(meant()))
 
         @bp.post("/ringout/finish")
         def ringout_finish():
-            return act(lambda r: r.finish())
+            return act(lambda r: r.finish(meant()))
 
     def start(self) -> None:
         if self.auto is not None:

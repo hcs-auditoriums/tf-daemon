@@ -3,7 +3,8 @@
 // (POST /api/tf5/event/recall_scene with "confirm": true; tf5.scene_recall). Storing and undoing
 // have no known remote command: shown as unavailable, with the server's reason.
 
-import { $, postJson } from "../common.js";
+import { $ } from "../common.js";
+import { deskWrite } from "../deskfeed.js";
 import { dash, el, note } from "./ui.js";
 
 let pending = null; // the scene number waiting for the person's confirmation
@@ -88,7 +89,7 @@ async function recall() {
   if (number === null) return;
   $("scene-confirm-btn").disabled = true;
   note($("scene-msg"), `recalling ${number}…`);
-  const res = await postJson("/api/tf5/event/recall_scene", { number, confirm: true });
+  const res = await deskWrite("/api/tf5/event/recall_scene", { number }, "POST");
   pending = null;
   drawConfirm();
   if (!res.ok) note($("scene-msg"), `recall ${number}: ${res.error}`, true);

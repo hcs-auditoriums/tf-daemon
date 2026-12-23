@@ -9,6 +9,7 @@
 // whether the desk echoed it.
 
 import { dynGraph } from "./dyngraph.js";
+import { deskLive, deskPut, deskSignal, onDeskLive, onDeskLost } from "./live.js";
 import { $, el, loadStr, save, state } from "./shared.js";
 
 const TABS = [["input", "Input"], ["eq", "EQ"], ["gate", "Gate"], ["comp", "Comp"], ["sends", "Sends"]];
@@ -25,11 +26,11 @@ let picked = loadStr("tf.stripTab", "eq", ["input", "eq", "gate", "comp", "sends
 let timer = null, loading = false;
 async function load() {
   clearTimeout(timer);
-  if (!loading) {
+  if (!loading && deskLive()) {
     loading = true;
     const usb = state.input;
     try {
-      const r = await fetch(`/api/tf5/strip/${usb}`);
+      const r = await fetch(`/api/tf5/strip/${usb}`, { signal: deskSignal() });
       if (r.ok && usb === state.input && !busy && !queue.size) { data = await r.json(); render(); }
       else if (r.status === 404) data = null;
     } catch { /* server restarting: try again */ } finally { loading = false; }
@@ -45,11 +46,12 @@ export function onStripPush(msg) {
   render();
 }
 
-// Writes: one in flight per section, the latest values merged into the next.
-const queue = new Map();   // "section|mix" -> changes
+// Writes: one in flight, the latest values merged into the next, each for the input it was made on.
+const queue = new Map();   // "usb|section|mix" -> changes
 let busy = false;
 function write(section, changes, mix) {
-  const k = `${section}|${mix ?? ""}`;
+  if (!data || !deskLive()) return;
+  const k = `${state.input}|${section}|${mix ?? ""}`;
   queue.set(k, { ...(queue.get(k) || {}), ...changes });
   if (section === "sends") {
     const row = data.sends.mixes.find((m) => m.mix === mix);
@@ -62,22 +64,20 @@ async function flush() {
   if (busy || !queue.size) return;
   const [k, changes] = queue.entries().next().value;
   queue.delete(k);
-  const [section, mix] = k.split("|");
+  const [usb, section, mix] = k.split("|");
   busy = true;
   status("Sending to the desk…");
-  try {
-    const r = await fetch(`/api/tf5/strip/${state.input}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ section, changes, mix: mix === "" ? undefined : Number(mix), confirm: true }),
-    });
-    const d = await r.json();
-    if (!d.ok) status(d.error || "Not changed.", true);
-    else if (d.confirmed) {
-      if (section !== "sends" && data && data[section].values) Object.assign(data[section].values, d.applied);
+  const d = await deskPut(`/api/tf5/strip/${usb}`, { section, changes, mix: mix === "" ? undefined : Number(mix) });
+  busy = false;
+  if (Number(usb) === state.input) {   // else it was another input's: this one's panel says nothing of it
+    if (d.dropped) status("");
+    else if (!d.ok) status(d.error || "Not changed.", true);
+    else if (d.confirmed && data) {
+      if (section !== "sends" && data[section].values) Object.assign(data[section].values, d.applied);
       const missed = Object.keys(d.confirmed).filter((key) => !d.confirmed[key]).map((key) => spec(section, key).label);
       status(missed.length ? `Sent; the desk didn't confirm ${missed.join(", ")}.` : "Confirmed by the desk.", missed.length > 0);
     } else status("");
-  } catch { status("Server unreachable.", true); } finally { busy = false; }
+  }
   if (queue.size) flush(); else load();
 }
 let said = ["", false];   // the last write's report; kept when the panel is rebuilt
@@ -87,6 +87,9 @@ function status(text, bad = false) {
   if (!n) return;
   n.textContent = text; n.hidden = !text; n.classList.toggle("bad", bad);
 }
+// The connection lost: the panel is emptied (a slider being dragged goes with it), then read again.
+onDeskLost(() => { queue.clear(); data = built = null; said = ["", false]; render(); });
+onDeskLive(() => load());
 
 // ------------------------------------------------------------------ controls
 

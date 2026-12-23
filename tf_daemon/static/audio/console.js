@@ -2,6 +2,7 @@
 
 import { eqAt, eqAvailable, eqHalf, smoothCurve } from "./eq.js";
 import { paintChannelTiles } from "./controls.js";
+import { deskLive, deskPut, onDeskLost } from "./live.js";
 import { meterBar } from "./meters.js";
 import { profileBar } from "./profiles.js";
 import { paintTools, stripTools } from "./strip.js";
@@ -107,7 +108,7 @@ function faderWritable() {
 // What a person just set here wins over the desk's (older) values while they drag, and for a
 // moment after, so the cap doesn't jump back while the desk catches up.
 let local = null;   // {usb, level?, on?, until}
-let dragging = null;  // {startY, startPos, height, fine}
+let dragging = null;  // {usb, source, flat, start, startPos, size, fine}
 const HOLD_MS = 800;
 
 function localFor(usb) {
@@ -120,39 +121,37 @@ function setLocal(usb, values) {
   local = { ...(local && local.usb === usb ? local : { usb }), ...values, until: performance.now() + HOLD_MS };
 }
 
-// One request at a time; while one is out, the newest value waits (a drag sends many).
-let faderOut = null, faderBusy = false;
+// One request at a time; while one is out, each input's newest values wait (a drag sends many).
+const faderQueue = new Map();   // usb -> {level?, on?}
+let faderBusy = false;
 function sendFader(usb, body) {
-  faderOut = { usb, body: { ...(faderOut && faderOut.usb === usb ? faderOut.body : {}), ...body } };
-  if (!faderBusy) flushFader();
+  faderQueue.set(usb, { ...faderQueue.get(usb), ...body });
+  flushFader();
 }
+onDeskLost(() => { dragging = local = null; faderQueue.clear(); schedulePanel(); });
 
 async function flushFader() {
-  if (!faderOut) return;
-  const { usb, body } = faderOut;
-  faderOut = null;
+  if (faderBusy || !faderQueue.size) return;
+  const [usb, body] = faderQueue.entries().next().value;
+  faderQueue.delete(usb);
   faderBusy = true;
-  let error = null;
-  try {
-    const r = await fetch(`/api/tf5/fader/${usb}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, confirm: true }),
-    });
-    const d = await r.json();
-    if (!d.ok) error = d.error || "not set";
-    else if (d.results.some((x) => !x.confirmed)) error = "the desk didn't confirm it";
-  } catch { error = "server unreachable"; }
+  const d = await deskPut(`/api/tf5/fader/${usb}`, body);
   faderBusy = false;
-  if (refs && refs.faderErr) {
+  let error = null;
+  if (!d.ok) error = d.dropped ? null : d.error || "not set";
+  else if (d.results.some((x) => !x.confirmed)) error = "the desk didn't confirm it";
+  if (usb === state.input && refs && refs.faderErr) {
     refs.faderErr.textContent = error ? `Not set: ${error}` : "";
     refs.faderErr.hidden = !error;
   }
-  if (error) local = null;  // show the desk's value again
+  if (error && local?.usb === usb) local = null;  // show the desk's value again
   flushFader();
 }
 
 const dbToRaw = (db) => (db === null || db < -138 ? -32768 : Math.round(Math.min(db, 10) * 10) * 10);
 
 function setLevel(ch, db) {
+  if (!deskLive()) return;
   const raw = dbToRaw(db);
   setLocal(ch.index, { level: raw <= -32768 ? null : raw / 100 });
   updatePanel(ch);
@@ -171,12 +170,12 @@ function wireFader(ch, track) {
   track.classList.add("writable");
   // Relative drag: a press doesn't jump the fader to the pointer (a live mic), it moves with it.
   track.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !deskLive()) return;
     e.preventDefault();
     track.focus();
     track.setPointerCapture(e.pointerId);
     const r = track.getBoundingClientRect(), flat = across(track);
-    dragging = { flat, start: flat ? e.clientX : e.clientY, startPos: faderPos(currentLevel(ch)), size: flat ? r.width : r.height, fine: e.shiftKey };
+    dragging = { usb: ch.index, source: ch.source, flat, start: flat ? e.clientX : e.clientY, startPos: faderPos(currentLevel(ch)), size: flat ? r.width : r.height, fine: e.shiftKey };
   });
   track.addEventListener("pointermove", (e) => {
     if (!dragging || !track.hasPointerCapture(e.pointerId)) return;
@@ -189,7 +188,7 @@ function wireFader(ch, track) {
     }
     setLevel(ch, posToDb(pos));
   });
-  const end = () => { if (dragging) { dragging = null; setLocal(ch.index, {}); } };
+  const end = () => { if (dragging) { dragging = null; setLocal(ch.index, {}); schedulePanel(); } };
   track.addEventListener("pointerup", end);
   track.addEventListener("pointercancel", end);
   track.addEventListener("keydown", (e) => {
@@ -206,6 +205,7 @@ function wireFader(ch, track) {
 
 function wireOn(ch, button) {
   button.onclick = () => {
+    if (!deskLive()) return;
     const l = localFor(ch.index);
     const isOn = (l && "on" in l ? l.on : ch.params["Fader/On"]?.value) !== 0;
     setLocal(ch.index, { on: isOn ? 0 : 1 });
@@ -259,6 +259,7 @@ function updatePanel(ch) {
 }
 
 export function renderPanel() {
+  if (dragging && dragging.usb !== state.input) dragging = null;   // its track goes: no release will come
   const panel = $("console-panel"), toggle = $("console-toggle"), btn = $("console-btn");
   toggle.hidden = btn.hidden = tf5 === null;
   btn.setAttribute("aria-pressed", String(state.showConsole));
@@ -268,7 +269,9 @@ export function renderPanel() {
 
   const ch = tf5.channels && tf5.channels.find((c) => c.index === state.input);
   const sig = panelStructure(ch);
-  if (sig === panelSig && refs) {
+  // Never rebuilt under a finger on the fader: the drag would be lost. The release renders again.
+  const held = dragging && tf5.connected && ch?.source === dragging.source;
+  if (refs && (sig === panelSig || held)) {
     updatePanel(ch);
     return;
   }

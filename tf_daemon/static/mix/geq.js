@@ -3,8 +3,8 @@
 // the server, console/busproc.py). Bands where the ring detector hears a ring now are marked
 // (GET /api/audio/rings, its "geq" band). Data: GET / PUT /api/tf5/mix/geq/<key>.
 
-import { el, putJson } from "../common.js";
-import { onDeskChange } from "./feed.js";
+import { el } from "../common.js";
+import { deskWrite, onDeskChange } from "../deskfeed.js";
 
 const RINGS_MS = 2000;  // the ring marks follow the room, not the desk: refreshed while open
 const fmtF = (f) => (f >= 1000 ? `${+(f / 1000).toFixed(f >= 10000 ? 0 : 2)}k` : `${f}`);
@@ -42,7 +42,7 @@ export function openGeq(panel, key, label, focusHz) {
 
   async function write(body) {
     busy = true;
-    const d = await putJson(`/api/tf5/mix/geq/${key}`, { ...body, side, confirm: true });
+    const d = await deskWrite(`/api/tf5/mix/geq/${key}`, { ...body, side });
     busy = false;
     p.error(d.ok ? "" : `Not set: ${d.error}`);
     load();

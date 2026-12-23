@@ -3,8 +3,8 @@
 // gain and Q. Data: GET / PUT /api/tf5/mix/eq/<key> (console/busproc.py); a stereo bus's two
 // halves are written together.
 
-import { el, fitCanvas, putJson } from "../common.js";
-import { onDeskChange } from "./feed.js";
+import { el, fitCanvas } from "../common.js";
+import { deskWrite, onDeskChange } from "../deskfeed.js";
 import { takePanel } from "./geq.js";
 
 const css = getComputedStyle(document.documentElement);
@@ -47,7 +47,7 @@ export function openPeq(panel, key, label) {
 
   async function write(changes) {
     busy = true;
-    const d = await putJson(`/api/tf5/mix/eq/${key}`, { changes, confirm: true });
+    const d = await deskWrite(`/api/tf5/mix/eq/${key}`, { changes });
     busy = false;
     p.error(d.ok ? "" : `Not set: ${d.error}`);
     load();

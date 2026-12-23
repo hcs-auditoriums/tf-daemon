@@ -10,9 +10,11 @@ import json
 import logging
 import re
 import shutil
+import threading
 import time
 import zipfile
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,10 @@ log = logging.getLogger(__name__)
 INFO = "take.json"
 SILENCE_DB = -120.0
 _ID = re.compile(r"[\w-]+")
+
+
+class RecordError(RuntimeError):
+    """A request that can't be done now; the message is for the person who asked."""
 
 
 def peaks_dbfs(amplitudes: np.ndarray) -> list[float]:
@@ -113,6 +119,8 @@ class Take:
 class TakeStore:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
+        self._lock = threading.Lock()  # between starting a download and deleting
+        self._downloads: Counter[str] = Counter()  # take id -> downloads open now
 
     def new_folder(self, name: str) -> Path:
         """A folder name not in use: the time, then ``name``."""
@@ -153,9 +161,28 @@ class TakeStore:
             raise KeyError(index)
         return self.root / take_id / Path(tracks[index]["file"]).name
 
+    def hold(self, take_id: str) -> Callable[[], None]:
+        """Keep a take from being deleted while it is downloaded, until the returned function
+        is called (again does nothing). KeyError if there is no such take."""
+        with self._lock:
+            self.get(take_id)
+            self._downloads[take_id] += 1
+        held = [take_id]
+
+        def release() -> None:
+            with self._lock:
+                if held:
+                    self._downloads[held.pop()] -= 1
+
+        return release
+
     def delete(self, take_id: str) -> None:
-        self.get(take_id)
-        shutil.rmtree(self.root / take_id)
+        with self._lock:
+            self.get(take_id)
+            if self._downloads[take_id] > 0:
+                raise RecordError("someone is downloading that take: delete it when they are done")
+            del self._downloads[take_id]
+            shutil.rmtree(self.root / take_id)
 
     def recover(self) -> None:
         """Repair takes the server didn't finish (power cut, crash): called before recording starts."""

@@ -10,6 +10,8 @@ Areas (each the same data as its GET route):
   scenes                              GET /api/tf5/scenes?all=1 (every slot; the page filters)
   recorder, fx, delay, selected       GET /api/tf5/<area> (console/desk.py)
   mix                                 GET /api/tf5/mix (console/buses.py)
+Nothing to say for ALIVE_S: ``{"type": "alive"}``, so a page can tell a dead connection from a
+quiet desk (static/deskfeed.js).
 An area that can't be read (tf5.eq off, an unknown name) comes once as ``{"type", "error"}``.
 
 Routes:
@@ -34,6 +36,8 @@ if TYPE_CHECKING:
 
 CHECK_S = 0.25  # how often a connection compares versions (in-process)
 STATUS_S = 1.0  # the status area: its content has no version, so it is compared at most this often
+
+ALIVE_S = 2.0  # a page takes 5 s without a word for a dead connection
 
 Area = tuple[Callable[[], Any], Callable[[], dict[str, Any]]]  # (version, build)
 
@@ -68,6 +72,13 @@ class Feed:
         wanted: list[str] = []
         sent: dict[str, Any] = {}  # area -> the version (or for status, the JSON) last sent
         status_at = 0.0
+        said_at = time.monotonic()
+
+        def send(text: str) -> None:
+            nonlocal said_at
+            ws.send(text)
+            said_at = time.monotonic()
+
         while True:
             msg = ws.receive(timeout=CHECK_S)
             if msg:
@@ -85,19 +96,21 @@ class Feed:
                     text = json.dumps(self.status(), sort_keys=True, default=str)
                     if sent.get(name) != text:
                         sent[name] = text
-                        ws.send(f'{{"type": "status", "data": {text}}}')
+                        send(f'{{"type": "status", "data": {text}}}')
                     continue
                 area = self.area(name)
                 if area is None:
                     if sent.get(name) != "error":
                         sent[name] = "error"
-                        ws.send(json.dumps({"type": name, "error": "not available (tf5.eq is off, or no such area)"}))
+                        send(json.dumps({"type": name, "error": "not available (tf5.eq is off, or no such area)"}))
                     continue
                 version, build = area
                 v = version()
                 if sent.get(name) != v:
                     sent[name] = v
-                    ws.send(json.dumps({**build(), "type": name, "version": v}, default=str))
+                    send(json.dumps({**build(), "type": name, "version": v}, default=str))
+            if now - said_at >= ALIVE_S:
+                send('{"type": "alive"}')
 
     def register(self, sock: Sock) -> None:
         def ws_tf5(ws: Any) -> None:

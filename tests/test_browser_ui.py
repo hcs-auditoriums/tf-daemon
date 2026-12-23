@@ -1,20 +1,16 @@
 """The pages' layout and keyboard in a real (headless) browser, against the demo server: ring
 labels that never overlap, the one-line ring list, the channel tiles, the sidebar's tool row and
 fader, the phone top bar and layout, the shortcuts and the / command palette, the RF waterfall filled on
-opening, and the Config page's switches. Read-only, like tests/test_browser.py (fixtures in
-conftest.py).
+opening, and the Config page's switches. On the shared read-only server, like
+tests/test_browser.py (fixtures in conftest.py).
 """
 
 from __future__ import annotations
 
-import json
-import urllib.request
-
 import pytest
-from helpers import live_url, open_page
+from helpers import get_json, live_url, open_page, strip_ready, wait_until
 
-URL = live_url()
-pytestmark = [pytest.mark.skipif(not URL, reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
+pytestmark = [pytest.mark.skipif(not live_url(), reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
 pytest.importorskip("playwright.sync_api", reason="Playwright not installed (the dev image has it)")
 
 TILES = "document.querySelectorAll('#channels .ch-chip').length >= 8"
@@ -45,7 +41,9 @@ def test_ring_list_rows_are_one_line_and_open_for_details(page):
     alert.click()
     row = page.locator("#ring-list .rl-row").first
     row.wait_for(timeout=3000)
-    assert row.bounding_box()["height"] < 40  # one line: frequency, count, from, when, Ignore
+    # Measured in one go: the list is drawn again whenever a ring changes.
+    height = "document.querySelector('#ring-list .rl-row').getBoundingClientRect().height"
+    assert 0 < page.evaluate(height) < 40  # one line: frequency, count, from, when, Ignore
     row.locator(".rl-more").click()
     page.locator("#ring-list .rl-row.open .rl-sub").first.wait_for(timeout=2000)  # "Heard on …"
     assert page.locator("#ring-list .rl-row.open .rl-sub").first.inner_text().startswith("Heard on ")
@@ -109,8 +107,7 @@ def test_channel_tiles_show_the_desk(page):
 def test_sidebar_tool_row_fits_and_fader_is_centred(page):
     page.set_viewport_size({"width": 1024, "height": 768})
     open_page(page, "/")
-    page.locator("#console-panel .cp-track").wait_for(timeout=10000)
-    page.locator("#console-panel .cp-on").wait_for(timeout=10000)  # the strip is rebuilt as the desk's EQ arrives
+    strip_ready(page)
     clipped = page.evaluate(
         "[...document.querySelectorAll('.cp-tool')].filter(b => b.scrollWidth > b.clientWidth).map(b => b.textContent)"
     )
@@ -125,8 +122,7 @@ def test_ipad_fader_has_a_long_throw(browser):
     try:
         pg = ctx.new_page()
         open_page(pg, "/")
-        pg.locator("#console-panel .cp-eq").wait_for(timeout=10000)  # the whole strip, EQ included
-        pg.locator("#console-panel button.cp-on").wait_for(timeout=10000)
+        strip_ready(pg)
         assert pg.locator(".cp-track").bounding_box()["height"] >= 250
         assert pg.locator("#spectrum").bounding_box()["y"] <= 122  # slim rows above the plot
         assert pg.locator("#console-panel").evaluate("e => e.scrollHeight <= e.clientHeight + 1")  # no scrolling
@@ -266,9 +262,8 @@ def test_keyboard_shortcuts_and_command_palette(page):
 
 
 def test_rf_waterfall_is_full_when_the_page_opens(page):
-    with urllib.request.urlopen(f"{URL}/api/rf/history", timeout=5) as r:
-        kept = len(json.loads(r.read())["rows"])
-    assert kept >= 3, kept
+    wait_until(lambda: len(get_json("/api/rf/history")["rows"]) >= 3)
+    kept = len(get_json("/api/rf/history")["rows"])
     open_page(page, "/rf")
     # Rows from /api/rf/history: the rows already swept are drawn at once (newest at the top,
     # 200 rows over the height), not one per sweep from now on.
@@ -283,7 +278,7 @@ def test_rf_waterfall_is_full_when_the_page_opens(page):
     )
 
 
-def test_config_page_edits_settings_one_at_a_time(page):
+def test_config_page_edits_settings_one_at_a_time(own_server, page):
     open_page(page, "/config")
     page.locator("#settings .set-row").first.wait_for(timeout=8000)
     common = page.locator("details[data-group=common] .set-name").all_inner_texts()
@@ -293,15 +288,13 @@ def test_config_page_edits_settings_one_at_a_time(page):
     row = page.locator("details[data-group=ring] .set-row[data-key='ring.sensitivity']")
     row.wait_for(state="visible", timeout=2000)
     assert page.locator("details[data-group=tf5]").is_hidden()  # nothing there matches
-    try:
-        row.get_by_role("radio", name="high").click()
-        row.locator(".set-status", has_text="saved").wait_for(timeout=4000)
-        assert 'sensitivity = "high"' in page.locator("#config").input_value()  # the text follows
-        assert "changed" in (row.get_attribute("class") or "")
-        page.locator("#restart-bar").wait_for(state="visible", timeout=2000)
-    finally:
-        row.get_by_role("button", name="Reset").click()
-        row.locator(".set-status", has_text="back to the default").wait_for(timeout=4000)
+    row.get_by_role("radio", name="high").click()
+    row.locator(".set-status", has_text="saved").wait_for(timeout=4000)
+    assert 'sensitivity = "high"' in page.locator("#config").input_value()  # the text follows
+    assert "changed" in (row.get_attribute("class") or "")
+    page.locator("#restart-bar").wait_for(state="visible", timeout=2000)
+    row.get_by_role("button", name="Reset").click()
+    row.locator(".set-status", has_text="back to the default").wait_for(timeout=4000)
     assert "sensitivity" not in page.locator("#config").input_value()
     # A value the config can't take is refused and the box shows the file's value again.
     page.fill("#find", "server port")

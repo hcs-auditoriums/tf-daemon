@@ -25,12 +25,15 @@ All hardware (TF5, QLX-D, tinySA, audio) is simulated in the dev container. Don'
 write ad-hoc fakes or plan how to test against real devices; this is the recipe:
 
 1. `docker compose ps`. If `app` isn't `healthy`: `docker compose up -d --build`.
-2. `./dev quick` while working: fix + format + mypy + every test but the slow ones (~5 s);
+2. `./dev quick` while working: fix + format + mypy + every test but the slow ones (~12 s);
    only problems print. `./dev check [pytest args]` is the same with the slow tests
-   (~20 s, includes `tests/test_live.py` and `tests/test_browser.py`, the pages in headless
+   (~50 s, includes `tests/test_live.py` and `tests/test_browser.py`, the pages in headless
    Chromium); run it once before committing. Target with a path or `-k`; `-n 0` for serial.
    For a change to the pages (`tf_daemon/static/`), add or extend a browser check rather
    than eyeballing it.
+   Several checkouts (git worktrees) at once: give each its own container, or they take over each
+   other's: `COMPOSE_PROJECT_NAME=tf-<name> DEV_PORT=8081 ./dev check`, then `docker compose down`
+   with the same variables.
 3. The server reloads on save. Check behaviour with
    `curl -s localhost:8080/api/status` (and `/api/tf5/status`, `/api/qlxd/state`,
    `/api/rf/state`, `/api/audio/meta`, `/api/tf5/eq/<n>`).
@@ -43,6 +46,11 @@ Test doubles live in `tf_daemon/console/sim.py` (the TF5: `sim_rcp.py` + `sim_ed
 `tf_daemon/qlxd/sim.py`, the RF demo device in `tf_daemon/rf/devices.py` and the synth
 source in `tf_daemon/audio/sources.py`. Reuse and extend those, don't make new ones. Tests
 use ephemeral ports and `tmp_path`, so they are safe in parallel. Keep it that way.
+A test must never fail now and then: find the cause, never rerun, sleep or stretch a timeout.
+Live and browser tests share one read-only demo server; a test that changes anything on it (desk,
+profile, recording, mic check, config) takes the `own_server` fixture and gets its own
+(`tests/demo_server.py`). Call `live_url()` in the test, never in a module constant. In the browser wait
+on a condition: `page.wait_for_function`, or `wait_page` / `steady_box` / `eq_settled` (`tests/helpers.py`).
 The TF Editor protocol tests are in `tests/editor/` (the `console` / `client_for` fixtures in
 `tests/conftest.py`, shared doubles and `assert_read_only` in `tests/editor_fakes.py`).
 `tests/editor/test_guard.py` pins the write path: a change there needs a deliberate review,

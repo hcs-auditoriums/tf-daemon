@@ -2,7 +2,7 @@
 
 import { eqAvailable, eqHalf, eqY } from "./eq.js";
 import { cornerReserve, H, PAD, W, xOf } from "./plot.js";
-import { micKey, openRingoutSetup, styleKey } from "./ringout.js";
+import { micKey, openRingoutSetup, pageId, styleKey } from "./ringout.js";
 import { $, C, color, ctx, el, fmtHz, loadInt, loadStr, quietRender, save, state } from "./shared.js";
 
 // Optional module (vocal.enabled): during a mic check, listen to the shown
@@ -80,18 +80,38 @@ function choiceItems(row) {
 
 // One request at a time from the panel: a double click doesn't send it twice.
 let posting = false;
-function vocalPost(path, extra = {}) {
+function vocalPost(path, extra = {}, channel = state.input) {
   if (posting) return Promise.resolve();
   posting = true;
+  return send(path, extra, channel).finally(() => { posting = false; });
+}
+
+// When the server says the input is someone else's, the panel asks before doing it anyway.
+let taken = null;   // {channel, text, path, extra}: the question on the panel
+function send(path, extra, channel) {
+  taken = null;
   return fetch(`/api/vocal/${path}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ channel: state.input, ...extra }),
+    body: JSON.stringify({ channel, page: pageId, ...extra }),
   }).then((r) => r.json()).catch(() => ({ ok: false, error: "server unreachable" }))
-    .then((d) => { posting = false; if (!d.ok && d.error) alert(d.error); pollVocal(50); });
+    .then((d) => {
+      if (d.taken) taken = { channel, text: d.error, path, extra };
+      else if (!d.ok) alert(d.error || "Not done.");
+      renderVocal();
+      pollVocal(50);
+    });
+}
+
+function takenItems(row, button) {
+  const { channel, text, path, extra } = taken;
+  return [el("p", "vp-error", text),
+          row(button(path === "clear" ? "Clear anyway" : "Replace it", () => vocalPost(path, { ...extra, replace: true }, channel)),
+              button("Leave it", () => { taken = null; renderVocal(); }, true))];
 }
 
 $("mic-check").onclick = () => {
   vocalOpen = !vocalOpen;
+  taken = null;
   $("mic-check").setAttribute("aria-expanded", String(vocalOpen));
   renderVocal();
   if (vocalOpen) pollVocal();
@@ -113,7 +133,7 @@ export function renderVocal() {
   const panel = $("vocal-panel");
   panel.hidden = !vocal || !vocalOpen;
   if (panel.hidden || !state.meta) return;
-  const key = JSON.stringify([state.input, vocal, micChoice(), state.vocalOverlay, state.showEq, eqAvailable,
+  const key = JSON.stringify([state.input, vocal, micChoice(), state.vocalOverlay, state.showEq, eqAvailable, taken,
                               state.meta.channels[state.input]?.label]);
   quietRender(panel, key, vocalItems);
 }
@@ -132,6 +152,7 @@ function vocalItems() {
   };
   const row = (...els) => { const d = el("div", "vp-row"); d.append(...els); return d; };
 
+  if (taken && taken.channel === state.input) items.push(...takenItems(row, button));
   if (vocal.inputs && !vocal.inputs.includes(state.input)) {
     items.push(el("p", "vp-note", `${label} isn't one of the vocal mics (vocal.inputs).`));
   } else if (!s) {
@@ -193,6 +214,7 @@ function vocalItems() {
     items.push(el("p", ok ? "vp-note" : "vp-error", done.sent
       ? `${what} at ${when}: ${done.confirmed} of ${done.sent} change(s) confirmed by the desk`
         + (ok ? "." : ". Check the channel's EQ on the desk.")
+        + (done.kept ? ` ${done.kept} band${done.kept > 1 ? "s" : ""} changed since, left alone.` : "")
       : `${what} at ${when}: the desk already matched.`));
     if (done.action === "apply" && done.sent) {
       items.push(el("p", "vp-note", "The analyzer listens before the EQ, so the spectrum doesn't change; "
@@ -290,11 +312,7 @@ function autoItems(label, key, row, button) {
 }
 
 function autoPost(extra, path = "auto") {
-  fetch(`/api/vocal/${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ channel: state.input, ...extra }),
-  }).then((r) => r.json()).catch(() => ({ ok: false, error: "server unreachable" }))
-    .then((d) => { if (!d.ok) alert(d.error || "Not done."); pollVocal(50); });
+  send(path, extra, state.input);
 }
 
 // The suggested EQ (violet, dashed) and, faintly, why: the voice vs reference speech.

@@ -1,4 +1,3 @@
-import socket
 import threading
 import time
 
@@ -10,8 +9,8 @@ from tf_daemon.audio.engine import AudioEngine
 from tf_daemon.audio.sources import SynthSource
 from tf_daemon.config import ConfigError, load_config
 from tf_daemon.console.patch import default_usb_patch, parse_patch_entry
-from tf_daemon.console.rcp import TF5Client, parse_line
-from tf_daemon.console.sim_rcp import SimRCP
+from tf_daemon.console.rcp import TF_MIXES, TF5Client, parse_line
+from tf_daemon.console.sim_rcp import RCP_PREFIX, SimRCP
 
 INCH = "MIXER:Current/InCh/"
 ST = "MIXER:Current/St/"
@@ -27,18 +26,21 @@ PRMINFO = [
 ]
 
 
-def wait_settled(client, quiet=0.3, timeout=5.0):
-    """Wait until the initial read is all in: no new values for ``quiet`` s. Under load
-    replies keep arriving after the first names do, and would mix into a test's changes."""
-    deadline = time.time() + timeout
-    seq = client.snapshot()[0]
-    while time.time() < deadline:
-        time.sleep(quiet)  # poll: settled once nothing new arrives in this time
-        new = client.snapshot()[0]
-        if new == seq:
-            return
-        seq = new
-    raise AssertionError("client never settled")
+def wait_settled(console, client):
+    """Wait until the initial read is all in: every value the client asked for that the console
+    has. A reply still on its way would mix into a test's changes."""
+    last = f"get MIXER:Current/Mix/Label/Name {TF_MIXES - 1} 0"
+
+    def read():
+        asked = list(console.received)
+        if asked.count(last) < 2:  # it reads everything once more for the extra parameter in PRMINFO
+            return False
+        gets = {tuple(line.split()[1:]) for line in asked if line.startswith("get ")}
+        have = [(kind, path, x, y) for kind, x, path, y in list(client._values)]
+        known = {(RCP_PREFIX[kind] + path, x, y) for kind, path, x, y in have}
+        return all((a, int(x), int(y)) in known for a, x, y in gets if (a, int(x), int(y)) in console.values)
+
+    wait_until(read)
 
 
 def test_patch_entries():
@@ -175,10 +177,8 @@ def test_client_reconnects(console):
     assert not client.connected
 
 
-def test_unreachable_console_is_reported(tmp_path):
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        port = s.getsockname()[1]  # closed again when the block ends: nothing listens there
-    client = TF5Client("127.0.0.1", port, [("InCh", 0)], poll_s=30, on_names=lambda names: None)
+def test_unreachable_console_is_reported(closed_port):
+    client = TF5Client("127.0.0.1", closed_port, [("InCh", 0)], poll_s=30, on_names=lambda names: None)
     client.start()
     try:
         wait_until(lambda: client.last_error is not None)
@@ -216,7 +216,7 @@ def test_change_feed(console):
     try:
         wait_until(lambda: client.names().get(1) == "Lead Vox")
         wait_until(lambda: client.mixes()[7] == "DRUM")
-        wait_settled(client)
+        wait_settled(console, client)
         seq, snap = client.snapshot()
         assert snap["type"] == "tf5" and snap["channels"][1]["params"]["Label/Name"]["value"] == "Lead Vox"
         assert client.changes_since(seq) == (seq, {})  # nothing new
@@ -252,14 +252,17 @@ def test_desk_changes_reach_the_page_over_the_websocket(console):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         wait_until(lambda: modules[1].client.names().get(1) == "Lead Vox")
-        wait_settled(modules[1].client)
+        wait_settled(console, modules[1].client)
         ws = Client.connect(f"ws://127.0.0.1:{srv.server_port}/ws/audio")
-        msgs = []
+        msgs, frames = [], []
 
         def text_messages(until, timeout=3.0):
             deadline = time.time() + timeout
+            frames.clear()
             while time.time() < deadline:
                 m = ws.receive(timeout=0.2)
+                if isinstance(m, bytes):
+                    frames.append(m)
                 if isinstance(m, str):
                     msgs.append(json.loads(m))
                     if until(msgs[-1]):
@@ -269,12 +272,12 @@ def test_desk_changes_reach_the_page_over_the_websocket(console):
         snap = text_messages(lambda m: m.get("type") == "tf5")
         assert snap["channels"][1]["params"]["Fader/Level"]["value"] == -12.5
 
-        t0 = time.time()
         console.push(f"NOTIFY set {INCH}Fader/Level 1 0 -300")
         change = text_messages(lambda m: m.get("type") == "tf5-changes" and m["changes"])
-        latency = time.time() - t0
         assert change["changes"][0] == {"i": 1, "p": "Fader/Level", "y": None, "v": -3.0, "u": "dB"}
-        assert latency < 0.5, f"took {latency:.3f} s"
+        # Pushed, not polled: before half a second of spectra (20/s) has gone by. Counted in the
+        # server's own frames, which a busy machine delays as much as the change.
+        assert len(frames) < 10
         ws.close()
     finally:
         srv.shutdown()

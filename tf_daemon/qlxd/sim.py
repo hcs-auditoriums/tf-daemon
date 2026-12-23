@@ -114,9 +114,9 @@ class SimReceiver:
 
     def _serve(self, conn: socket.socket) -> None:
         reader = p.MessageReader()
-        conn.settimeout(0.5)
         last_bars = None
         try:
+            conn.settimeout(0.5)  # OSError if stop() has closed it already
             while not self._stop.is_set():
                 try:
                     data = conn.recv(4096)

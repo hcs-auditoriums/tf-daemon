@@ -123,3 +123,15 @@ def test_a_broken_frame_does_not_end_the_stream():
     with pytest.raises(ConnectionClosed):
         feed.stream(ws)
     assert [m["type"] for m in ws.sent] == ["mix"]
+
+
+def test_a_quiet_desk_still_says_something(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(feed_mod.time, "monotonic", lambda: clock[0])
+    feed = Feed(lambda: {}, lambda: None, Buses())
+
+    def later():
+        clock[0] += 1.1
+
+    sent = run(feed, [{"areas": ["mix"]}, later, None, later, None, later, None, later, None])
+    assert [m["type"] for m in sent] == ["mix", "alive", "alive"]  # after 2 s without a word, not each tick

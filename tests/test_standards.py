@@ -13,7 +13,7 @@ TESTS = ROOT / "tests"
 MAX_LINES = 600
 # Files that were already longer when the limit came in. The number may only go down;
 # drop the entry once the file is under MAX_LINES.
-CEILING = {"tf_daemon/vocal/ringout.py": 920}
+CEILING = {"tf_daemon/vocal/ringout.py": 915}
 
 
 def _files(root: Path, pattern: str) -> list[Path]:
@@ -69,6 +69,18 @@ def test_tests_share_helpers_not_test_files():
         _rel(p) for p in TEST_FILES if re.search(r"^\s*(from|import)\s+test_\w+", p.read_text(encoding="utf-8"), re.M)
     ]
     assert not bad, f"these import a test file; move what they share to tests/helpers.py or tests/offline.py: {bad}"
+
+
+def test_browser_tests_wait_on_conditions_and_leave_the_shared_server_alone():
+    """What made them fail now and then: fixed waits, and one test seeing another's changes."""
+    rules = {
+        r"wait_for_timeout\(": "a fixed wait: wait for what it is for (page.wait_for_function, helpers.wait_page)",
+        r"(?m)^(?!pytestmark)\w+ = .*live_url\(\)": "live_url() in a constant: own_server changes it, call it in the test",
+        r"\.dblclick\(": "a busy machine can drive the two clicks apart: do both in one page.evaluate",
+    }
+    files = [p for p in TEST_FILES if p.name.startswith("test_browser")]
+    bad = [f"{_rel(p)}: {why}" for p in files for rule, why in rules.items() if re.search(rule, p.read_text("utf-8"))]
+    assert not bad, bad
 
 
 def test_tests_wait_on_conditions():

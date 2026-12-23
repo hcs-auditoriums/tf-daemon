@@ -110,6 +110,9 @@ SCRIPTS = [
     "config.js",
     "settings.js",
     "keys.js",
+    "people.js",
+    "pin.js",
+    "deskfeed.js",
     *sorted(f"audio/{p.name}" for p in (STATIC / "audio").glob("*.js")),
     *sorted(f"mix/{p.name}" for p in (STATIC / "mix").glob("*.js")),
     *sorted(f"desk/{p.name}" for p in (STATIC / "desk").glob("*.js")),
@@ -165,7 +168,10 @@ def test_page_imports_resolve():
             reached.add(posixpath.basename(dest))
     assert reached == {
         "common.js",
+        "deskfeed.js",
         "keys.js",
+        "people.js",
+        "pin.js",
         "settings.js",
         *(p.name for d in ("audio", "mix", "desk") for p in (STATIC / d).glob("*.js")),
     }

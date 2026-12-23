@@ -3,21 +3,19 @@
 Like tests/test_live.py these run against tests/conftest.py's private demo server
 (or TF_DAEMON_URL); they also need Playwright's Chromium, which the dev image has.
 They catch what the Python tests can't: a script error, a page that stops
-drawing, a control that no longer does anything. Read-only, like the live tests:
-nothing here changes the server's state (no mic check is started, no peak reset),
-except the fader test, which puts the desk back. EQ editing is in test_browser_eq.py;
-the ``browser`` / ``page`` fixtures are in conftest.py.
+drawing, a control that no longer does anything. The server is shared and read-only; a test
+that changes something on it (a fader, a mic check, a profile) uses ``own_server``.
+EQ editing is in test_browser_eq.py; the fixtures are in conftest.py.
 """
 
 from __future__ import annotations
 
 import pytest
-from helpers import DRAWN, live_url, open_page
+from helpers import DRAWN, get_json, live_url, open_page, put_json, steady_box, strip_ready, wait_frames, wait_page
 
-URL = live_url()
 sync_api = pytest.importorskip("playwright.sync_api", reason="Playwright not installed (the dev image has it)")
 
-pytestmark = [pytest.mark.skipif(not URL, reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
+pytestmark = [pytest.mark.skipif(not live_url(), reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
 
 
 # Every test here fails on any script or console error (the ``page`` fixture), so each page
@@ -28,7 +26,7 @@ def test_config_page_loads_the_config(page):
     page.wait_for_function("document.getElementById('config').value.includes('[server]')", timeout=8000)
 
 
-def test_rf_and_wireless_pages_connect_and_post(page):
+def test_rf_and_wireless_pages_connect_and_post(own_server, page):
     """The shared websocket and POST helpers (static/common.js) on the RF and Wireless pages."""
     open_page(page, "/rf")
     page.wait_for_function("document.getElementById('conn').textContent.includes('sweeps')", timeout=8000)
@@ -162,8 +160,7 @@ def test_console_strip_fits_a_tablet_and_is_touch_sized(page):
     page.set_viewport_size({"width": 1024, "height": 768})
     open_page(page, "/")
     panel = page.locator("#console-panel")
-    panel.locator(".cp-head").wait_for(timeout=8000)
-    page.wait_for_function("document.querySelector('#console-panel .cp-eq')", timeout=8000)
+    strip_ready(page)
     assert panel.evaluate("e => e.scrollHeight <= e.clientHeight + 1")  # no scrolling
     assert panel.bounding_box()["width"] <= 190  # skinny: the spectrum keeps the room
     kids = panel.evaluate(
@@ -202,7 +199,7 @@ def test_mic_check_panel_opens_and_closes(page):
 def test_shift_arrow_switches_pages(page):
     open_page(page, "/")
     page.keyboard.press("Shift+ArrowRight")
-    page.wait_for_url(URL + "/rf", timeout=4000)
+    page.wait_for_url(live_url() + "/rf", timeout=4000)
 
 
 def test_every_view_control_works_without_errors(page):
@@ -212,24 +209,24 @@ def test_every_view_control_works_without_errors(page):
     page.click("#view-menu summary")
     for value in ["-90,-10", "-80,0", "-70,-20", "-130,0", "auto"]:
         page.select_option("#range", value)
-        page.wait_for_timeout(150)
+        wait_frames(page)
     page.check("#layout input[value=waterfall]")
     page.select_option("#wf-source", "avg")
     page.select_option("#wf-span", "300")
     page.wait_for_function(f"({DRAWN})('waterfall') > 50", timeout=8000)
     box = page.locator("#waterfall").bounding_box()
     page.mouse.move(box["x"] + box["width"] * 0.6, box["y"] + box["height"] * 0.3)
-    page.wait_for_timeout(300)
+    page.wait_for_function("/Hz/.test(document.getElementById('readout').textContent)", timeout=4000)
     page.check("#layout input[value=spectrum]")
     page.click("#trace-menu summary")
     for box in ["#show-avg", "#show-live", "#show-peak"]:
         page.uncheck(box)
-        page.wait_for_timeout(100)
+        wait_frames(page)
         page.check(box)
     page.click("#show-menu summary")
     for box in ["#show-rings", "#show-ring-list"]:
         page.uncheck(box)
-        page.wait_for_timeout(100)
+        wait_frames(page)
         page.check(box)
     page.wait_for_function("!document.getElementById('console-toggle').hidden", timeout=8000)
     page.uncheck("#show-console")
@@ -242,7 +239,7 @@ def test_every_view_control_works_without_errors(page):
         "document.querySelector('#channels [data-input=\"5\"]').getAttribute('aria-pressed') === 'true'", timeout=3000
     )
     page.wait_for_function(f"({DRAWN})('spectrum') > 50", timeout=8000)
-    page.wait_for_timeout(500)
+    wait_frames(page, 30)
 
 
 def test_ring_list_opens(page):
@@ -283,17 +280,14 @@ def test_a_ring_on_the_mains_goes_to_the_input_feeding_it(page):
     assert page.evaluate("window.tfRingLabels().some(l => l.text.includes('2.5'))")  # its marker on Pastor
 
 
-def test_a_muted_channel_is_not_blamed_for_a_ring(page):
+def test_a_muted_channel_is_not_blamed_for_a_ring(own_server, page):
     open_page(page, "/")  # the synth's 2.5 kHz: Pastor and Lead Vox both feed it
     tag = "document.querySelector('#channels [data-input=\"{}\"] .ch-ring').textContent"
     page.wait_for_function(f"{tag.format(0)} === 'RING' && {tag.format(1)} === 'RING'", timeout=15000)
-    on = "(on) => fetch('/api/tf5/fader/0', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on, confirm: true})})"  # noqa: E501
-    page.evaluate(on, 0)
-    try:  # its mic still hears the ring (Lead Vox keeps it going), but it can't be feeding it
-        page.wait_for_function(f"{tag.format(0)} === '' && {tag.format(1)} === 'RING'", timeout=5000)
-        assert page.locator("#channels [data-input='0'] .ch-db").text_content() == "OFF"
-    finally:  # leave the shared demo desk as it was
-        page.evaluate(on, 1)
+    put_json("/api/tf5/fader/0", {"on": 0})
+    # Its mic still hears the ring (Lead Vox keeps it going), but it can't be feeding it.
+    page.wait_for_function(f"{tag.format(0)} === '' && {tag.format(1)} === 'RING'", timeout=5000)
+    assert page.locator("#channels [data-input='0'] .ch-db").text_content() == "OFF"
 
 
 def test_top_bar_stays_one_row_on_a_tablet_with_a_ring_alert(page):
@@ -305,26 +299,22 @@ def test_top_bar_stays_one_row_on_a_tablet_with_a_ring_alert(page):
     assert abs(alert.bounding_box()["y"] - tabs["y"]) < tabs["height"]  # beside the tabs, not on a row below
 
 
-def test_live_listening_starts_and_clears(page):
+def test_live_listening_starts_and_stops(own_server, page):
     open_page(page, "/")
     page.locator("#mic-check").wait_for(state="visible", timeout=8000)
-    selected = page.locator("#channels [aria-pressed=true]")
-    selected.wait_for(timeout=8000)
-    channel = int(selected.get_attribute("data-input"))
+    page.locator("#channels [aria-pressed=true]").wait_for(timeout=8000)
     page.locator("#mic-check").click()
     panel = page.locator("#vocal-panel")
     panel.wait_for(state="visible", timeout=4000)
-    try:
-        panel.get_by_role("button", name="Listen live").click()
-        page.locator("#vocal-panel .vp-live").wait_for(timeout=5000)  # "● Live · heard …"
-        panel.get_by_role("button", name="Stop").wait_for(timeout=2000)
-    finally:  # leave the shared demo server as it was
-        page.evaluate(
-            """(ch) => fetch('/api/vocal/clear', {method: 'POST',
-                         headers: {'Content-Type': 'application/json'},
-                         body: JSON.stringify({channel: ch})})""",
-            channel,
-        )
+    panel.get_by_role("button", name="Listen live").click()
+    page.locator("#vocal-panel .vp-live").wait_for(timeout=5000)  # "● Live · heard …"
+    panel.get_by_role("button", name="Stop").wait_for(timeout=2000)
+    channel = int(page.locator("#channels [aria-pressed=true]").get_attribute("data-input"))
+    page.evaluate(
+        """(ch) => fetch('/api/vocal/clear', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                              body: JSON.stringify({channel: ch, replace: true})})""",
+        channel,
+    )
     panel.get_by_role("button", name="Listen live").wait_for(timeout=5000)
 
 
@@ -336,7 +326,7 @@ def test_auto_eq_control_is_offered(page):
     panel.get_by_role("button", name="Turn auto on…").wait_for(timeout=5000)
 
 
-def test_eq_profiles_save_and_delete_from_the_sidebar(page):
+def test_eq_profiles_save_and_delete_from_the_sidebar(own_server, page):
     open_page(page, "/")
     menu = page.locator("#console-panel .cp-profmenu > summary")
     menu.wait_for(state="visible", timeout=10000)  # the EQ section's Profiles menu
@@ -382,67 +372,43 @@ def test_vocal_panel_keeps_its_controls_between_polls_and_polls_once(page):
     page.locator("#mic-check").wait_for(state="visible", timeout=8000)
     for _ in range(4):  # open / close / open ...: each used to add a loop
         page.locator("#mic-check").click()
-        page.wait_for_timeout(150)
+        wait_frames(page)
     page.locator("#mic-check").click()  # ends open
     panel = page.locator("#vocal-panel")
     panel.wait_for(state="visible", timeout=4000)
     panel.locator("select.ro-pick").first.wait_for(timeout=5000)
     page.evaluate("window.__pick = document.querySelector('#vocal-panel select.ro-pick')")
+    # One loop waits POLL ms after each answer before asking again; five would overlap. Timed by
+    # the page's own timers, so a slow machine slows both alike.
     n = len(seen)
-    page.wait_for_timeout(3000)  # ~6 polls at 500 ms while open
-    assert len(seen) - n <= 9, len(seen) - n  # one loop, not five
+    page.evaluate("() => new Promise((ok) => setTimeout(ok, 3000))")  # ~6 polls at 500 ms while open
+    assert 1 <= len(seen) - n <= 9, len(seen) - n  # one loop, not five
     assert page.evaluate("window.__pick.isConnected")  # the same dropdown: nothing changed, nothing rebuilt
 
 
-def test_sidebar_fader_and_on_set_the_desk(page):
-    import json
-    import urllib.request
-
+def test_sidebar_fader_and_on_set_the_desk(own_server, page):
     def fader():
-        with urllib.request.urlopen(URL + "/api/tf5/channels", timeout=5) as r:
-            p = json.loads(r.read())["channels"][0]["params"]
+        p = get_json("/api/tf5/channels")["channels"][0]["params"]
         return p["Fader/Level"]["value"], p["Fader/On"]["value"]
-
-    def put(body):
-        req = urllib.request.Request(
-            URL + "/api/tf5/fader/0",
-            method="PUT",
-            headers={"Content-Type": "application/json"},
-            data=json.dumps({**body, "confirm": True}).encode(),
-        )
-        urllib.request.urlopen(req, timeout=10).read()
 
     open_page(page, "/")
     page.wait_for_function("document.querySelectorAll('#channels button').length >= 1", timeout=8000)
     page.locator("#channels button", has_text="Pastor").click()
-    track = page.locator("#console-panel .cp-track.writable")
-    track.wait_for(timeout=8000)  # writable: the demo desk allows faders
-    level0, on0 = fader()
-    try:
-        box = page.locator("#console-panel .cp-cap").bounding_box()
-        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-        page.mouse.move(x, y)
-        page.mouse.down()
-        for i in range(1, 6):
-            page.mouse.move(x, y + 8 * i)  # down: quieter
-        page.mouse.up()
-        wait = 0
-        while (fader()[0] or -200) >= (level0 if level0 is not None else -200) and wait < 50:
-            page.wait_for_timeout(100)
-            wait += 1
-        assert fader()[0] is None or fader()[0] < (level0 if level0 is not None else 10), (level0, fader())
-        page.locator("#console-panel button.cp-on").click()
-        wait = 0
-        while fader()[1] == on0 and wait < 50:
-            page.wait_for_timeout(100)
-            wait += 1
-        assert fader()[1] != on0
-        page.wait_for_function(  # and the button shows it
-            f"document.querySelector('#console-panel button.cp-on').textContent === '{'OFF' if on0 else 'ON'}'",
-            timeout=4000,
-        )
-    finally:  # leave the shared demo desk as it was
-        put({"level": -32768 if level0 is None else round(level0 * 100), "on": on0})
+    strip_ready(page)  # with a fader that works: the demo desk allows it
+    assert fader() == (0.0, 1)
+    box = steady_box(page, "#console-panel .cp-cap")
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    for i in range(1, 6):
+        page.mouse.move(x, y + 8 * i)  # down: quieter
+    page.mouse.up()
+    wait_page(page, lambda: fader()[0] is None or fader()[0] < 0, "the fader down on the desk")
+    page.locator("#console-panel button.cp-on").click()
+    wait_page(page, lambda: fader()[1] == 0, "the channel off on the desk")
+    page.wait_for_function(  # and the button shows it
+        "document.querySelector('#console-panel button.cp-on').textContent === 'OFF'", timeout=4000
+    )
 
 
 def test_view_traces_and_show_menus(page):

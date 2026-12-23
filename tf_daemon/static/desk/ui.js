@@ -1,6 +1,6 @@
 // Small DOM helpers the Desk page's cards share (desk.js, desk/*.js).
 
-import { postJson } from "../common.js";
+import { deskWrite } from "../deskfeed.js";
 
 // An element: el("button", { class: "x", type: "button", onclick: fn, disabled: true }, "text", child, ...).
 export function el(tag, props = {}, ...kids) {
@@ -37,7 +37,7 @@ export function note(node, text, bad = false) {
 // SET parameters on the desk (POST /api/tf5/param, guard.py checks each); only ever called from a
 // person's click. The reply: {ok, results: [{path, confirmed, actual}]} or {ok: false, error}.
 export function sendParams(func, changes) {
-  return postJson("/api/tf5/param", { func, changes, confirm: true });
+  return deskWrite("/api/tf5/param", { func, changes }, "POST");
 }
 
 // A one-line summary of a sendParams reply.
