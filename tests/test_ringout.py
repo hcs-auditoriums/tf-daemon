@@ -169,6 +169,7 @@ def test_mute_and_cancel_mutes_at_once_and_puts_everything_back():
     assert desk.on == 1
 
 
+@pytest.mark.slow
 def test_a_fader_moved_on_the_desk_stops_it_and_leaves_the_desk_alone():
     desk, eng, r = rig(pa_leak_db=-40.0)
     r.start([(0, "generic", "speech")], tone=False)
@@ -202,6 +203,7 @@ def test_a_steady_tone_is_not_taken_for_feedback():
     assert any(e["action"] == "tone" for e in r.status()["log"])
 
 
+@pytest.mark.slow
 def test_silent_mains_stop_it_before_any_fader_moves():
     desk, eng, r = rig()
     desk.master_db = lambda: -138.0  # the main bus muted: nothing reaches the PA (or the mains USB)
