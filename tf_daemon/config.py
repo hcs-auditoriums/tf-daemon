@@ -365,6 +365,21 @@ class TF5Config(Section):
 
 
 @dataclass(frozen=True)
+class RecordingConfig(Section):
+    """Multitrack recording (the Record page): a WAV per input, about 0.5 GB per track and hour."""
+
+    NAME: ClassVar[str] = "recording"
+    dir: str = "recordings"  # folder the takes go in (e.g. on a USB drive)
+    min_free_gb: float = 2.0  # disk space to leave free: recording stops there
+
+    def validate(self) -> None:
+        if not self.dir.strip():
+            raise ConfigError("recording.dir must name a folder")
+        if self.min_free_gb < 0.1:
+            raise ConfigError("recording.min_free_gb must be at least 0.1")
+
+
+@dataclass(frozen=True)
 class UpdateConfig(Section):
     """Where the /config page's Update button pulls from."""
 
@@ -401,6 +416,7 @@ class Config:
     ring: RingConfig = field(default_factory=RingConfig)
     vocal: VocalConfig = field(default_factory=VocalConfig)
     tf5: TF5Config = field(default_factory=TF5Config)
+    recording: RecordingConfig = field(default_factory=RecordingConfig)
     update: UpdateConfig = field(default_factory=UpdateConfig)
     channels: tuple[Channel, ...] = DEFAULT_CHANNELS
 
@@ -428,6 +444,7 @@ SECTIONS: dict[str, type[Section]] = {
     "ring": RingConfig,
     "vocal": VocalConfig,
     "tf5": TF5Config,
+    "recording": RecordingConfig,
     "update": UpdateConfig,
 }
 

@@ -19,7 +19,7 @@ def test_demo_mode_runs_the_tf5_module_against_the_simulator():
     assert cfg.tf5.host == ""  # demo needs no console address, and turns EQ read / write on
     modules = build_modules(cfg)
     by_name = {m.name: m for m in modules}
-    assert list(by_name) == ["audio", "tf5"]  # the simulator belongs to the tf5 module
+    assert list(by_name) == ["audio", "tf5", "record"]  # the simulator belongs to the tf5 module
     app = create_app(cfg, modules)
     try:
         tf5 = by_name["tf5"]
@@ -39,10 +39,13 @@ def test_demo_mode_runs_the_tf5_module_against_the_simulator():
 
 
 def test_tf5_source_choices():
-    assert [m.name for m in build_modules(make_config())] == ["audio"]
+    assert [m.name for m in build_modules(make_config())] == ["audio", "record"]
     # A real console needs its address; without one the module stays off.
-    assert [m.name for m in build_modules(make_config(tf5={"source": "device"}))] == ["audio"]
-    assert [m.name for m in build_modules(make_config(tf5={"source": "off", "host": "10.0.0.5"}))] == ["audio"]
+    assert [m.name for m in build_modules(make_config(tf5={"source": "device"}))] == ["audio", "record"]
+    assert [m.name for m in build_modules(make_config(tf5={"source": "off", "host": "10.0.0.5"}))] == [
+        "audio",
+        "record",
+    ]
     with pytest.raises(ConfigError, match="tf5.source"):
         make_config(tf5={"source": "console"})
 

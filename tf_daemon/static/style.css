@@ -873,6 +873,7 @@ div.help-row { color: var(--muted); }
   header:has(#menus-btn) .status { display: contents; }
   header:has(#menus-btn) .conn { order: 2; margin-left: auto; }
   .menus-btn { display: block; order: 3; min-height: 40px; }
+  .tabs a { padding: 6px 8px; }   /* five tabs beside the connection and ☰ */
   header:has(#menus-btn) .ring-alert { order: 4; flex: 1 0 100%; }
   header .menus { order: 5; flex: 1 0 100%; flex-wrap: wrap; display: none; }
   header.menus-open .menus { display: flex; }
@@ -982,3 +983,39 @@ div.help-row { color: var(--muted); }
   main.split { --plot-h: max(240px, calc(100svh - 8px)); }
   header:has(#menus-btn) .ring-alert { order: 1; flex: 1 1 0; }
 }
+
+/* ---------------------------------------------------------------- record page */
+
+.rec-bar button.rec-btn { min-width: 104px; min-height: 44px; font-weight: 650; }
+.rec-bar button.rec-btn::before { content: "●"; margin-right: 6px; color: var(--bad); }
+.rec-bar button.rec-btn.on { background: #6b2020; border-color: var(--bad); }
+.rec-bar button.rec-btn.on::before { content: "■"; color: #fff; }
+.rec-time { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.rec-name {
+  font: inherit; color: var(--text); background: #1e242c; border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 10px; min-height: 34px; width: min(240px, 100%);
+}
+.rec-name:disabled { opacity: 0.45; }
+.rec-info { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.rec-head { margin: 0 0 8px; }
+.rec-head h2 { font-size: 14px; font-weight: 600; margin: 0; }
+.rec-inputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 2px 20px; margin-bottom: 20px; }
+.rec-input {
+  display: grid; grid-template-columns: 20px 20px minmax(0, 1fr) 90px 36px; align-items: center; gap: 8px;
+  min-height: 36px; cursor: pointer;
+}
+.rec-input input { width: 18px; height: 18px; margin: 0; accent-color: var(--avg); }
+.rec-input .ch-num { margin: 0; text-align: right; }
+.rec-input.off .rec-label, .rec-input.off .meter { opacity: 0.45; }
+.rec-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-input .meter-val { font-size: 12px; }
+.rec-input.clip .meter > b { background: var(--bad); }
+.rec-input.clip .meter-val { color: var(--bad); font-weight: 700; }
+.rec-takes { display: flex; flex-direction: column; gap: 6px; }
+.rec-take { border: 1px solid var(--border); border-radius: 6px; background: var(--card); }
+.rec-take > summary { cursor: pointer; padding: 10px 12px; display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.rec-actions { padding: 4px 12px 8px; }
+.rec-actions .rec-get { background: #24435c; border: 1px solid var(--avg); border-radius: 6px; padding: 6px 12px; }
+.rec-tracks { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 2px 20px; padding: 0 12px 10px; }
+.rec-get { color: var(--text); text-decoration: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 34px; }
+.rec-get:hover { text-decoration: underline; }

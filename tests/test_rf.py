@@ -112,7 +112,7 @@ def test_parse_scan_none_is_empty():
 
 def test_rf_off_and_sweep_failure():
     cfg = make_config()
-    assert [m.name for m in build_modules(cfg)] == ["audio"]
+    assert [m.name for m in build_modules(cfg)] == ["audio", "record"]
 
     class Flaky(SimTinySA):
         def sweep(self, *a):

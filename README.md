@@ -4,9 +4,9 @@ A Raspberry Pi appliance that captures audio from a **Yamaha TF5** over USB and
 serves a real-time **spectrum analyzer** and **waterfall** with a **ring /
 feedback detector** to any browser on the network.
 
-It also has an RF spectrum page for a **tinySA** and a read-only monitor for
-**Shure QLX-D** receivers, and can read channel names, faders and EQ from the TF5
-over the network. Every piece of hardware can be simulated, so it runs anywhere.
+It also records every input to its own track, has an RF spectrum page for a
+**tinySA** and a read-only monitor for **Shure QLX-D** receivers, and can read channel
+names, faders and EQ from the TF5 over the network. Every piece of hardware can be simulated, so it runs anywhere.
 
 ## Try it
 

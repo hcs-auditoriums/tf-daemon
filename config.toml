@@ -92,6 +92,12 @@ eq_style = "speech"         # default EQ target: speech | speech_singing | singi
 ringout_ceiling_db = 6.0
 ringout_margin_db = 6.0
 
+[recording]
+# Multitrack recording (the Record page): one 24-bit WAV per input, about 0.5 GB per
+# track and hour. A USB drive is a better place for long takes than an SD card.
+dir = "recordings"
+min_free_gb = 2.0           # recording stops when only this much disk space is left
+
 [tf5]
 # Read channel names and settings (fader, on, pan, colour) from the TF5 over the
 # network, using Yamaha's remote control protocol on TCP 49280. The server must

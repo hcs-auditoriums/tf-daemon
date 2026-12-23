@@ -29,6 +29,8 @@ from .console.sim import SimConsole
 from .modules import Module
 from .qlxd.engine import QLXDEngine
 from .qlxd.module import QLXDModule
+from .record.engine import RecordEngine
+from .record.module import RecordModule
 from .rf.devices import RFDevice, SimTinySA, TinySADevice
 from .rf.engine import RangeHint, RFEngine, fit_span
 from .rf.module import RFModule
@@ -110,6 +112,7 @@ def build_modules(cfg: Config) -> list[Module]:
         _rf_module(cfg, qlxd),
         QLXDModule(qlxd) if qlxd is not None else None,
         tf5,
+        RecordModule(RecordEngine(cfg.recording, audio, cfg.audio.samplerate)),
         VocalModule(cfg.vocal, audio, cfg.audio.samplerate, desk=tf5, mains=mains) if cfg.vocal.enabled else None,
     ]
     return [m for m in modules if m is not None]

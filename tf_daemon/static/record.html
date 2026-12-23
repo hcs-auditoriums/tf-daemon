@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tf-daemon · Record</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="scroll">
+  <header>
+    <h1>tf-daemon</h1>
+    <nav class="tabs" aria-label="Pages"><a href="/">Audio</a><a href="/rf">RF</a><a href="/qlxd">Wireless</a><a href="/record" aria-current="page">Record</a><a href="/config">Config</a></nav>
+    <div class="status">
+      <div id="conn" class="conn" title="Connection">connecting…</div>
+    </div>
+  </header>
+
+  <section class="controls toolbar rec-bar">
+    <button id="rec" type="button" class="rec-btn" disabled>Record</button>
+    <span id="time" class="rec-time">0:00:00</span>
+    <input id="name" class="rec-name" type="text" maxlength="60" placeholder="Take name (optional)" aria-label="Take name" autocomplete="off">
+    <span id="info" class="rec-info"></span>
+    <span id="error" class="error" role="alert"></span>
+  </section>
+
+  <main class="cards-main">
+    <div class="rec-head controls">
+      <h2>Inputs</h2>
+      <button id="all" type="button">All</button>
+      <button id="none" type="button">None</button>
+      <span id="count" class="rec-info"></span>
+    </div>
+    <div id="inputs" class="rec-inputs"></div>
+    <div class="rec-head"><h2>Takes</h2></div>
+    <div id="takes" class="rec-takes"></div>
+  </main>
+  <script type="module" src="/static/keys.js"></script>
+  <script type="module" src="/static/record.js"></script>
+</body>
+</html>

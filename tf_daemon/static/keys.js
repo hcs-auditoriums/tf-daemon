@@ -1,6 +1,6 @@
 // Keyboard: shortcuts and the command palette, shared by every page.
 //
-// - Shift+← / Shift+→: previous / next page tab (Audio, RF, Wireless, Config), wrapping.
+// - Shift+← / Shift+→: previous / next page tab (Audio, RF, Wireless, Record, Config), wrapping.
 // - "/" (or Ctrl+K): the command palette. Type to filter, Tab / Shift+Tab (or ↑ ↓) to choose,
 //   Enter to run, Esc to close. It lists every command a page registered, with its shortcut,
 //   and on every page: the other pages, the server (updates, restart), full screen (F), reload.

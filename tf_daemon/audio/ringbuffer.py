@@ -85,6 +85,20 @@ class RingBuffer:
                         out[i, first:] = self._data[r, : n - first]
             return self._written
 
+    def read_from(self, start: int, out: np.ndarray) -> bool:
+        """Fill ``out`` (channels, n) with the frames from ``start`` on, counted like
+        ``written`` (they must have been written). False: already overwritten, ``out`` is untouched."""
+        n = out.shape[1]
+        with self._cond:
+            if start < self._written - self.capacity:
+                return False
+            at = (self._pos - (self._written - start)) % self.capacity
+            first = min(n, self.capacity - at)
+            out[:, :first] = self._data[:, at : at + first]
+            if first < n:
+                out[:, first:] = self._data[:, : n - first]
+            return True
+
     def close(self) -> None:
         with self._cond:
             self._closed = True

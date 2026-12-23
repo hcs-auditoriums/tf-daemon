@@ -93,4 +93,4 @@ def test_wav_needs_a_file():
 
 def test_every_source_off_but_audio():
     cfg = make_config(rf={"source": "off"}, qlxd={"source": "off"}, tf5={"source": "off", "host": "10.0.0.5"})
-    assert [m.name for m in build_modules(cfg)] == ["audio"]
+    assert [m.name for m in build_modules(cfg)] == ["audio", "record"]

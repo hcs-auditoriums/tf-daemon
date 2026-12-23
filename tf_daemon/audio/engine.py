@@ -7,7 +7,7 @@ An input nobody views and the config doesn't list costs no FFT time.
 
 Threads:
   * capture   - PortAudio callback (or synthetic generator); only copies into
-                the ring buffer.
+                the ring buffer (and the recorder's, see add_block_tap).
   * analysis  - waits for a hop of new samples, runs one analyzer per active
                 input, encodes a binary frame and publishes it to the hub.
   * websocket - one per connected client (gunicorn gthread workers); each waits
@@ -31,6 +31,7 @@ import struct
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -112,6 +113,7 @@ class AudioEngine:
         self._bus_inputs: frozenset[int] = self._pinned
         self._taps: list[Any] = []  # add_tap(): optional modules that see each analyzed input's samples
         self._frame_taps: list[Any] = []  # add_frame_tap(): the same, all inputs of a hop at once
+        self._block_taps: list[Callable[[np.ndarray], None]] = []  # add_block_tap(): every captured block
         self._console_gains: dict[int, float | None] = {}  # input -> fader dB, None = off / -inf
         self._usb_post_fader = cfg.tf5.usb_post_fader
         self._attr_n = self._ring_settings.n_fft if self._ring_settings else 0
@@ -151,7 +153,7 @@ class AudioEngine:
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="analysis", daemon=True)
         self._thread.start()
-        self.source.start(self.ring.write_device_block)
+        self.source.start(self._capture)
         self._started_at = time.time()
 
     def stop(self) -> None:
@@ -195,6 +197,16 @@ class AudioEngine:
         analyzed input, all from the same moment (for comparing inputs, e.g. a mic with
         the mains). Same rules as add_tap."""
         self._frame_taps.append(fn)
+
+    def add_block_tap(self, fn: Callable[[np.ndarray], None]) -> None:
+        """Call ``fn(block)`` with every captured block (frames x all inputs), gapless. Add it
+        before start(). Runs on the capture thread, so it may only copy."""
+        self._block_taps.append(fn)
+
+    def _capture(self, block: np.ndarray) -> None:
+        self.ring.write_device_block(block)
+        for tap in self._block_taps:
+            tap(block)
 
     def set_console_gains(self, gains: dict[int, float | None]) -> None:
         """Fader level (dB) per input from the mixer; None = channel off or fader at -inf (thread-safe)."""

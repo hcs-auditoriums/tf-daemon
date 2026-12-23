@@ -57,7 +57,7 @@ def test_every_simulated_device_is_up(status):
     assert m["qlxd"]["receivers"] == m["qlxd"]["online"] == 4
 
 
-@pytest.mark.parametrize("page", ["/", "/rf", "/qlxd", "/config"])
+@pytest.mark.parametrize("page", ["/", "/rf", "/qlxd", "/record", "/config"])
 def test_pages_load(status, page):
     code, body = get(page)
     assert code == 200 and b"<html" in body.lower()
@@ -129,7 +129,7 @@ def test_audio_websocket_streams_metadata_console_and_spectra(status):
         ws.close()
 
 
-@pytest.mark.parametrize("path", ["/ws/rf", "/ws/qlxd"])
+@pytest.mark.parametrize("path", ["/ws/rf", "/ws/qlxd", "/ws/record"])
 def test_other_websockets_send_a_snapshot(status, path):
     from simple_websocket import Client
 

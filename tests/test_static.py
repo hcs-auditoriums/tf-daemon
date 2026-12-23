@@ -103,6 +103,7 @@ SCRIPTS = [
     "common.js",
     "rf.js",
     "qlxd.js",
+    "record.js",
     "config.js",
     "settings.js",
     "keys.js",
@@ -156,13 +157,15 @@ def test_page_imports_resolve():
     assert reached == {"common.js", "keys.js", "settings.js", *(p.name for p in (STATIC / "audio").glob("*.js"))}
 
 
-@pytest.mark.parametrize(("page", "script"), [("index", "app"), ("rf", "rf"), ("qlxd", "qlxd"), ("config", "config")])
+@pytest.mark.parametrize(
+    ("page", "script"), [("index", "app"), ("rf", "rf"), ("qlxd", "qlxd"), ("record", "record"), ("config", "config")]
+)
 def test_pages_load_as_modules(page, script):
     html = (STATIC / f"{page}.html").read_text(encoding="utf-8")
     assert f'<script type="module" src="/static/{script}.js"></script>' in html
 
 
-@pytest.mark.parametrize("page", ["index.html", "rf.html", "qlxd.html", "config.html"])
+@pytest.mark.parametrize("page", ["index.html", "rf.html", "qlxd.html", "record.html", "config.html"])
 def test_every_page_has_tab_shortcuts(page):
     html = (STATIC / page).read_text(encoding="utf-8")
     assert '<script type="module" src="/static/keys.js"></script>' in html and 'class="tabs"' in html

@@ -62,6 +62,11 @@ tf_daemon/
     engine.py      connect/disconnect, sweep thread, peak hold, JSON state hub
     settings.py    SweepSettings (validated sweep range; also used by config.py)
     module.py      /rf page, HTTP + WebSocket routes for RF
+  record/          ── multitrack recording ──
+    engine.py      the recorder thread: meters every input, writes the take, disk checks
+    takes.py       takes on disk: write, list, repair after a power cut, ZIP
+    wav.py         mono 24-bit WAV written live, its header kept valid
+    module.py      /record page, HTTP + WebSocket routes
   qlxd/            ── the Shure QLX-D module (read-only) ──
     protocol.py    TCP 2202 ASCII protocol: message framing, parsing, value decoding
     network.py     interface listing, NIC-bound sockets, SLP announcement listener
@@ -70,6 +75,7 @@ tf_daemon/
     sim.py         simulated QLXD4 receivers (demo mode, tests)
     module.py      /qlxd page, HTTP + WebSocket routes
   static/          rf.html + rf.js (RF), qlxd.html + qlxd.js (wireless),
+                   record.html + record.js (recording),
                    config.html + config.js + settings.js (its settings form), keys.js (all pages: shortcuts, the / command palette), style.css;
                    the page scripts are ES modules (no build step) sharing
                    common.js ($, storage, JSON POST, reconnecting websocket,
@@ -89,7 +95,8 @@ tf_daemon/
 Data flow:
 
 1. **Capture thread** (PortAudio callback, or the paced synth/WAV thread) copies
-   every column of each block into the ring buffers. Nothing else.
+   every column of each block into the ring buffers (the analysis one and the
+   recorder's). Nothing else.
 2. **Analysis thread** wakes every hop, pulls the newest `fft_size` samples for
    the active inputs (the `[[channels]]` ones plus any input a browser is
    viewing), and runs one analyzer per input: Blackman-Harris window →
@@ -168,5 +175,6 @@ the reference:
 | TF5 console | `/api/tf5/*` | `console/module.py` |
 | Vocal assist | `/api/vocal/*` | `vocal/module.py` |
 | RF | `/rf`, `/api/rf/*`, `WS /ws/rf` | `rf/module.py`; state format in `rf/engine.py` |
+| Recording | `/record`, `/api/record/*`, `WS /ws/record` | `record/module.py`; state format in `record/engine.py` |
 | Wireless (QLX-D) | `/qlxd`, `/api/qlxd/*`, `WS /ws/qlxd` | `qlxd/module.py`; state format in `qlxd/engine.py` |
 | Config, update | `/config`, `/api/system/*` | `system.py` |
