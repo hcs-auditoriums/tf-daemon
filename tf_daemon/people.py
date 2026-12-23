@@ -6,7 +6,8 @@ Routes:
                           page is on a screen. Sent every 10 s by static/people.js. ``name`` is left
                           out until the device has one. Answers {"name": <this device's>, "people":
                           [{"name", "pages", "you"}], "changes": the last ones, newest first
-                          [{"name", "what", "age_s", "you"}], "sweep": the last to the RF sweep}
+                          [{"name", "what", "age_s", "you"}], "sweep": the last to the RF sweep,
+                          "pin": {"available", "set", "unlocked"}}
   POST /api/people/bye    {"tab": ...}: the page was closed or hidden
 
 A device is a browser: a random id it keeps (static/people.js) and sends as the cookie
@@ -129,8 +130,8 @@ class People:
         return sorted(out, key=lambda p: (not p["you"], p["name"].lower()))
 
 
-def register_people(app: Flask, label: Callable[[int], str]) -> None:
-    """``label`` names an input (IndexError: there is no such input)."""
+def register_people(app: Flask, label: Callable[[int], str], pin_state: Callable[[], dict[str, bool]]) -> None:
+    """``label`` names an input (IndexError: there is no such input). ``pin_state``: pin.py."""
     people = People()
     activity = Activity(label)
     bp = Blueprint("people", __name__, url_prefix="/api/people")
@@ -177,6 +178,7 @@ def register_people(app: Flask, label: Callable[[int], str]) -> None:
                 "people": people.present(device),
                 "changes": [shown(c, device) for c in activity.recent()],
                 "sweep": shown(activity.sweep(), device),
+                "pin": pin_state(),
             }
         )
 

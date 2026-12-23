@@ -121,7 +121,7 @@ async function loadHistory() {
 let sweepSeen = "";
 onPeople(({ sweep: c }) => {
   state.sweptBy = c ? `${who(c)}: ${c.what}, ${ago(c.age_s)} ago` : "";
-  renderStatus();
+  renderInfo();
 });
 
 function onState(s) {
@@ -200,6 +200,10 @@ function renderStatus() {
   $("scan").classList.toggle("primary", connected && !scanning);
   $("reset-peak").disabled = !state.live;
   if (s) $("error").textContent = s.error ? `⚠ ${s.error}` : "";
+  renderInfo();
+}
+function renderInfo() {
+  const s = state.snap;
   $("info").textContent = [s && s.info ? s.info.split(/\r?\n/)[0] : "", state.sweptBy].filter(Boolean).join(" · ");
 }
 

@@ -653,6 +653,14 @@ main:has(.vocal-panel:not([hidden]), .strip-panel:not([hidden])) .ring-list { ri
 .people-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 0; }
 /* Who is there stays short; the changes scroll. */
 .people-body h3 { margin: 4px 0 -8px; color: var(--muted); font-size: var(--t-xs); font-weight: 600; }
+/* The PIN's own dialog (static/pin.js), over the panel. */
+.people-pin { align-self: flex-start; margin-top: 8px; }
+/* The panel stays under a running ring-out's popup, so Mute & cancel is never covered. */
+.pal-back.people-back { z-index: 90; }
+.pal-back.pin-back { z-index: 110; }
+.pal.pin { width: min(360px, 100%); padding: 16px; gap: 12px; }
+.pin p { margin: 0; }
+.pin-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .people-changes { font-variant-numeric: tabular-nums; }
 .people-changes .people-what { flex: none; }
 .people-name { overflow-wrap: anywhere; }

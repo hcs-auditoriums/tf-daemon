@@ -76,6 +76,19 @@ auto EQ, rings, the RF sweep, recording, wireless, settings and updates; only wh
 never a setting's value or the config's text. Changes made on the desk itself aren't in it, and a
 restart empties it. The RF page's footer says who last set, started or stopped the sweep.
 
+**A PIN for changes (off by default).** *Set a PIN…* at the foot of the panel (or in the
+command palette): from then on everyone can still look at every page, but a device has to enter
+the 4 to 12 digits once before it can change anything, from a fader to a setting. The refused
+change isn't sent again by itself: make it once more after unlocking. **Mute & cancel** of a
+running ring-out never asks. A device stays unlocked for 30 days, until the PIN is changed or
+removed, or the server restarts (everyone enters it again then). Five wrong tries from one
+device mean a wait of up to five minutes.
+
+It keeps people from changing things by mistake; it isn't strong security. The pages
+are plain HTTP, so someone on the same network with the right tools can read the PIN as it is
+typed, or copy an unlocked device's cookie. Anyone may set the first PIN, as anyone could change
+anything before it. Changes made on the desk itself never need it.
+
 The names are only labels, kept in each browser and in this server's memory: anyone can call
 their device anything, so don't rely on them to know who somebody really is.
 

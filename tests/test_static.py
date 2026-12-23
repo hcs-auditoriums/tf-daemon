@@ -108,6 +108,7 @@ SCRIPTS = [
     "settings.js",
     "keys.js",
     "people.js",
+    "pin.js",
     *sorted(f"audio/{p.name}" for p in (STATIC / "audio").glob("*.js")),
 ]
 
@@ -159,6 +160,7 @@ def test_page_imports_resolve():
         "common.js",
         "keys.js",
         "people.js",
+        "pin.js",
         "settings.js",
         *(p.name for p in (STATIC / "audio").glob("*.js")),
     }

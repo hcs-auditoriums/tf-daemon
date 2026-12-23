@@ -28,6 +28,7 @@ from .console.patch import patch_from, stereo_inputs
 from .console.sim import SimConsole
 from .modules import Module
 from .people import register_people
+from .pin import register_pin
 from .qlxd.engine import QLXDEngine
 from .qlxd.module import QLXDModule
 from .record.engine import RecordEngine
@@ -170,6 +171,11 @@ def input_label(modules: list[Module]) -> Callable[[int], str]:
     return lambda index: (audio.inputs if audio is not None else [])[index].name
 
 
+def ringing_out(modules: list[Module]) -> bool:
+    """Integration: Mute & cancel works without the PIN while a ring-out runs."""
+    return any(m.ringout is not None and m.ringout.running for m in modules if isinstance(m, VocalModule))
+
+
 def create_app(cfg: Config, modules: list[Module], start: bool = True, config_path: str | Path | None = None) -> Flask:
     """``config_path`` is the file the /config page edits (None: editing disabled)."""
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
@@ -179,7 +185,8 @@ def create_app(cfg: Config, modules: list[Module], start: bool = True, config_pa
     for m in modules:
         m.register(app, sock)
     register_system(app, cfg.update, config_path)
-    register_people(app, input_label(modules))
+    pin_state = register_pin(app, cfg.server.pin_file, lambda: ringing_out(modules))
+    register_people(app, input_label(modules), pin_state)
 
     @app.get("/")
     def index():

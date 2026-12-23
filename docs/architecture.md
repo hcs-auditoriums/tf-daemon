@@ -12,6 +12,7 @@ tf_daemon/
   hub.py           FrameHub: latest-value broadcast shared by the modules
   activity.py      who changed what: each route that changes something, in plain words
   people.py        which devices have a page open, and what they are called (/api/people)
+  pin.py           the optional PIN: without it a device can look but not change anything
   sockets.py       websocket pings; a client that vanished is dropped, freeing its thread
   system.py        /config page: config.toml editing, restart, self-update (a branch or commit)
   config_edit.py   one setting at a time in config.toml (the /config page's settings form)
@@ -80,7 +81,8 @@ tf_daemon/
   static/          rf.html + rf.js (RF), qlxd.html + qlxd.js (wireless),
                    record.html + record.js (recording),
                    config.html + config.js + settings.js (its settings form), keys.js (all pages: shortcuts, the / command palette),
-                   people.js (all pages: who else is connected, who changed what), style.css;
+                   people.js (all pages: who else is connected, who changed what),
+                   pin.js (the PIN's dialogs), style.css;
                    the page scripts are ES modules (no build step) sharing
                    common.js ($, storage, JSON POST, reconnecting websocket,
                    canvas sizing)
@@ -183,4 +185,5 @@ the reference:
 | Recording | `/record`, `/api/record/*`, `WS /ws/record` | `record/module.py`; state format in `record/engine.py` |
 | Wireless (QLX-D) | `/qlxd`, `/api/qlxd/*`, `WS /ws/qlxd` | `qlxd/module.py`; state format in `qlxd/engine.py` |
 | Who is connected | `/api/people/*` | `people.py` (the changes: `activity.py`) |
+| PIN | `/api/pin`, `/api/pin/unlock` | `pin.py` |
 | Config, update | `/config`, `/api/system/*` | `system.py` |

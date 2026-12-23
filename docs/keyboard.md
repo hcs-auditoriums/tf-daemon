@@ -43,6 +43,7 @@ Commands with a shortcut show it on the right.
 | | Run another branch or commit… | opens the Config page at the branch / commit field |
 | | Restart server… | asks first; every page's live view drops for a few seconds |
 | | Connected devices, name this one… | who else is on the pages; rename this device, who changed what |
+| | Set a PIN… / Enter PIN… / Change PIN… | the PIN for changes, if one is wanted |
 
 ## Audio page
 

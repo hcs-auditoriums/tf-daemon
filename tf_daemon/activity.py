@@ -119,9 +119,16 @@ CHANGES: dict[str, str | Callable[[Request], str]] = {
     "/api/system/setting": lambda r: f"Setting {r.body.get('key')}",  # its name, never its value
     "/api/system/update": "Update started",
     "/api/system/restart": "Server restart",
+    "/api/pin": lambda r: "PIN set" if r.body.get("pin") else "PIN removed",
 }
 # POSTs that change nothing for anyone else.
-NOT_CHANGES = {"/api/people/here", "/api/people/bye", "/api/system/check"}
+NOT_CHANGES = {
+    "/api/people/here",
+    "/api/people/bye",
+    "/api/pin/unlock",
+    "/api/system/check",
+    "/api/vocal/ringout/watch",
+}
 
 # Whose sweep it is, for the RF page: the last of these.
 SWEEP = {"/api/rf/connect", "/api/rf/disconnect", "/api/rf/scan/start", "/api/rf/scan/stop"}

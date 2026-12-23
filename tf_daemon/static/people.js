@@ -3,6 +3,7 @@
 // anyone made. Loaded by keys.js, so it is on every page. The server's side, and what a device is: tf_daemon/people.py and activity.py.
 
 import { $, el, loadItem, postJson, save } from "./common.js";
+import { onPinDone, openPin, pinState, pinStateIs, pinTitle } from "./pin.js";
 
 const EVERY_MS = 10000, OPEN_EVERY_MS = 2000;   // while the panel is open it follows closely
 
@@ -42,6 +43,7 @@ export async function refreshPeople() {
   if (n !== asked) return;   // a later one is on its way
   if (got.people) {
     now = got;
+    pinStateIs(got.pin);
     if (!loadItem("tf.deviceName", "")) save("tf.deviceName", got.name);
     render();
     for (const fn of listeners) fn(now);
@@ -80,12 +82,12 @@ function render() {
 
 // ------------------------------------------------------------------ the panel
 
-let panel = null;   // {list, changes} while it is open
+let panel = null;   // {list, changes, pin} while it is open
 
 export function openPeople() {
   if (panel) return;
   const from = document.activeElement;
-  const back = el("div", "pal-back");
+  const back = el("div", "pal-back people-back");
   const box = el("div", "pal people");
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-label", "Connected devices");
@@ -115,14 +117,18 @@ export function openPeople() {
   const list = el("ul", "people-list");
   const changes = el("ul", "people-list people-changes");
   body.append(mine, list, el("h3", "", "Changes"), changes);
+  const pin = el("button", "people-pin");
+  pin.type = "button";
+  pin.onclick = openPin;
+  body.append(pin);
   box.append(head, body);
   back.append(box);
   back.tabIndex = -1;
   back.addEventListener("pointerdown", (e) => { if (e.target === back) close(); });
-  back.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } });
+  back.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } });
   document.body.append(back);
   back.focus();
-  panel = { list, changes };
+  panel = { list, changes, pin };
   renderPanel();
   refreshPeople();
 }
@@ -137,6 +143,8 @@ function row(...cells) {
 }
 
 function renderPanel() {
+  panel.pin.hidden = !pinState().available;
+  panel.pin.textContent = pinTitle();
   const others = now.people.filter((p) => !p.you);
   panel.list.replaceChildren(...others.map((p) => row(el("span", "people-name", p.name), el("span", "people-what", p.pages.join(", ")))));
   if (!others.length) panel.list.append(row(el("span", "people-what", "No other device")));
@@ -144,4 +152,5 @@ function renderPanel() {
   if (!now.changes.length) panel.changes.append(row(el("span", "people-what", "None since the server started")));
 }
 
+onPinDone(refreshPeople);
 refreshPeople();

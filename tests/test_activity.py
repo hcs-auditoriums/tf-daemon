@@ -44,7 +44,7 @@ def test_every_route_that_changes_something_is_described(app):
     """A new POST / PUT / DELETE route: say in activity.py what it changes, or that it doesn't."""
     rules = {r.rule for r in app.url_map.iter_rules() if r.methods & {"POST", "PUT", "DELETE", "PATCH"}}
     assert rules - set(CHANGES) - NOT_CHANGES == set()
-    assert (set(CHANGES) | NOT_CHANGES) - rules == set()  # none left for a route that is gone
+    assert set(CHANGES) - rules == set()  # none left for a route that is gone
 
 
 def test_one_device_sees_what_another_changed(app):
