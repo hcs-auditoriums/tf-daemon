@@ -197,6 +197,7 @@ class RingLog:
             self.version += 1
 
     def ignore(self, freq: float) -> None:
+        """Stop reporting rings near ``freq``, on every input and for every page."""
         with self._lock:
             if not any(abs(freq - f) <= self.IGNORE_MATCH * f for f in self._ignored):
                 self._ignored.append(round(freq, 1))
@@ -204,6 +205,13 @@ class RingLog:
             self.version += 1
 
     def unignore(self, freq: float | None = None) -> None:
+        """Report rings near ``freq`` again (None: all). Only the closest entry goes: two
+        ignored frequencies can lie within the tolerance of each other."""
         with self._lock:
-            self._ignored = [] if freq is None else [f for f in self._ignored if abs(f - freq) > self.IGNORE_MATCH * f]
+            if freq is None:
+                self._ignored = []
+            else:
+                near = [f for f in self._ignored if abs(f - freq) <= self.IGNORE_MATCH * f]
+                if near:
+                    self._ignored.remove(min(near, key=lambda f: abs(f - freq)))
             self.version += 1
