@@ -237,7 +237,8 @@ keep 6 dB of it). A ring this mic causes gets a narrow notch within a second,
 deeper if it persists, and any boost near it is taken out. It **stops itself the
 moment anyone changes that channel's EQ on the desk**, or if the desk stops being
 writable or the EQ is turned off. **Undo auto changes** puts back the EQ from
-before it was turned on (turning it on again from another page doesn't change that),
+before it was turned on, except bands someone else has changed since (turning it on again
+from another page doesn't change that),
 and the panel lists what it did and why. It needs `tf5.eq_write` too.
 
 **Mic type and EQ style** (pickers in the panel, remembered per input in the

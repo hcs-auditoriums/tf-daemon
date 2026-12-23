@@ -67,6 +67,11 @@ PATHS = ["PEQ/On", "PEQ/Bank/HPF/On", "PEQ/Bank/HPF/Frequency"] + [
 ]
 
 
+def _band_of(path: str) -> str:
+    """The band (or the high-pass) a value belongs to; PEQ/On stands alone."""
+    return path if path == "PEQ/On" else path.rsplit("/", 1)[0]
+
+
 class _Channel:
     def __init__(self, baseline: dict[str, int], reserved: set[str] | None = None) -> None:
         self.baseline = baseline
@@ -138,7 +143,9 @@ class AutoEQ:
             log.info("Auto EQ off for input %d: %s", index + 1, reason)
 
     def undo(self, index: int) -> dict[str, Any]:
-        """Turn auto off and put back the EQ from before it was turned on."""
+        """Turn auto off and put back the EQ from before it was turned on, but for the bands
+        someone else has changed since: those stay whole (a band's values belong together).
+        ``kept``: how many."""
         self.disarm(index, "undone by a person")
         with self._lock:
             ch = self._stopped.get(index)
@@ -146,10 +153,15 @@ class AutoEQ:
             raise ValueError("auto EQ hasn't changed this channel")
         desk = self._writable()
         now = desk.eq_raw(index, PATHS)
-        changes = [(p, v) for p, v in ch.baseline.items() if now.get(p) != v]
+        theirs = {_band_of(p) for p in PATHS if now.get(p) not in (ch.known[p], ch.baseline[p])}
+        changes = [(p, v) for p, v in ch.baseline.items() if now.get(p) != v and _band_of(p) not in theirs]
         results = desk.write_eq(index, changes) if changes else []
-        self._log(ch, "undo", changes, "put back the EQ from before auto")
-        return {"sent": len(results), "confirmed": sum(1 for r in results if r["confirmed"])}
+        ch.known.update(changes)
+        why = "put back the EQ from before auto"
+        if theirs:
+            why += f", except what was changed since ({', '.join(sorted(b.rsplit('/', 1)[-1] for b in theirs))})"
+        self._log(ch, "undo", changes, why)
+        return {"sent": len(results), "confirmed": sum(1 for r in results if r["confirmed"]), "kept": len(theirs)}
 
     def state(self, index: int) -> dict[str, Any]:
         with self._lock:

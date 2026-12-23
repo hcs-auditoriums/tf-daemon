@@ -230,6 +230,27 @@ def test_turning_auto_on_twice_keeps_the_undo_point(rig):
     assert desk.raw[gain] == 0
 
 
+def test_auto_undo_leaves_a_band_someone_else_changed(rig):
+    desk, _, vm, a, b = rig
+    before = dict(desk.raw)
+    assert a.post("auto", channel=0, on=True, confirm=True)[0] == 200
+    known = vm.auto._channels[0].known  # what auto EQ did:
+    for path, value in {
+        "PEQ/Bank/Band:0/Frequency": 8000,
+        "PEQ/Bank/Band:0/Gain": -300,
+        "PEQ/Bank/Band:1/Gain": -200,
+    }.items():
+        desk.raw[path] = known[path] = value
+    desk.raw["PEQ/Bank/Band:0/Gain"] = -600  # someone deepens one of its notches
+    status, reply = b.post("auto/undo", channel=0, confirm=True)
+    assert status == 200 and reply["kept"] == 1
+    theirs = {"PEQ/Bank/Band:0/Frequency": 8000, "PEQ/Bank/Band:0/Gain": -600}
+    assert desk.raw == {**before, **theirs}  # their notch stays where it was; the rest is back
+    desk.raw["PEQ/Bank/Band:1/Gain"] = 100  # and an edit after the undo survives a second one
+    b.post("auto/undo", channel=0, confirm=True)
+    assert desk.raw == {**before, **theirs, "PEQ/Bank/Band:1/Gain": 100}
+
+
 def test_auto_asks_before_ending_another_pages_mic_check(rig):
     _, _, vm, a, b = rig
     a.post("start", channel=0)
