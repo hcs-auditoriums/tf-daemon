@@ -34,7 +34,8 @@ Routes:
                                 vocal.auto_allowed); {"channel": n, "on": false}: off (no confirm needed)
   POST /api/vocal/auto/undo     {"channel": n, "confirm": true}: off, and the EQ from before it was on
   GET  /api/vocal/profiles      saved EQ profiles: name, when, from which channel, a summary
-  POST /api/vocal/profiles/save   {"channel": n, "name": s}: save channel n's EQ as profile s
+  POST /api/vocal/profiles/save   {"channel": n, "name": s}: save channel n's EQ as profile s;
+                                  409 if the name is taken, unless "replace": true
   POST /api/vocal/profiles/recall {"channel": n, "name": s, "confirm": true}: put profile s on channel n
   POST /api/vocal/profiles/copy   {"channel": n, "from": m, "confirm": true}: copy channel m's EQ to n
   POST /api/vocal/profiles/delete {"name": s}
@@ -60,7 +61,7 @@ from ..dsp.eq import eq_curve
 from .auto import PATHS, AutoEQ
 from .desk import DeskWriter
 from .ports import AudioInputs, DeskEQ, DeskFaders
-from .profiles import ProfileStore, changes_to, summary
+from .profiles import ProfileExists, ProfileStore, changes_to, summary
 from .ringout import RingOut
 from .session import MicChecks
 from .targets import check, choices
@@ -126,9 +127,9 @@ class VocalModule:
             raise ValueError("this input's EQ can't be read from the desk")
         return desk.eq_raw(index, PATHS)
 
-    def save_profile(self, index: int, name: Any) -> dict[str, Any]:
+    def save_profile(self, index: int, name: Any, replace: bool = False) -> dict[str, Any]:
         """Save input ``index``'s EQ as a profile (only reads the desk)."""
-        return self.profiles.save(name, self._raw_eq(index), self.engine.inputs[index].label)
+        return self.profiles.save(name, self._raw_eq(index), self.engine.inputs[index].label, replace)
 
     def recall_profile(self, index: int, name: Any) -> dict[str, Any]:
         """SET input ``index``'s EQ to a saved profile. Only from a person's confirmed request."""
@@ -261,7 +262,10 @@ class VocalModule:
         def profile_save():
             body = request.get_json(silent=True) or {}
             try:
-                return jsonify({"ok": True, **self.save_profile(channel_arg(), body.get("name"))})
+                saved = self.save_profile(channel_arg(), body.get("name"), body.get("replace") is True)
+                return jsonify({"ok": True, **saved})
+            except ProfileExists as e:
+                return jsonify({"ok": False, "exists": True, "name": e.name, "error": str(e)}), 409
             except (ValueError, OSError) as e:
                 return jsonify({"ok": False, "error": str(e)}), 400
 

@@ -4,6 +4,10 @@ Nothing here writes on its own. ``apply_suggestion``, ``write_values`` (profile
 recall, copy between channels) and ``undo`` are called from routes that require
 ``"confirm": true`` (the page sends it after a confirmation dialog).
 tests/editor/test_guard.py pins the ways the desk's EQ gets written.
+
+Others change the same EQ (on the desk, on another page), so Undo decides band by
+band: one still as it was left here goes back, one changed since in any value stays as it is
+(half of each would be an EQ nobody chose).
 """
 
 from __future__ import annotations
@@ -12,12 +16,34 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
+from .auto import PATHS
 from .plan import eq_plan
 from .ports import DeskEQ
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Band:
+    """A band written here, whole ({path: raw value}): before (Undo's), and as it was left."""
+
+    before: dict[str, Any]
+    after: dict[str, Any]
+
+
+def band_of(path: str) -> str:
+    """What an undo decides on together: a band, the high-pass, or EQ on by itself."""
+    return path.rsplit("/", 1)[0]
+
+
+def bands_of(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for p, v in raw.items():
+        out.setdefault(band_of(p), {})[p] = v
+    return out
 
 
 class DeskWriter:
@@ -31,7 +57,7 @@ class DeskWriter:
         self.desk = desk
         self._suggestion = suggestion
         self._apply_lock = threading.Lock()  # one desk write at a time
-        self._undo: dict[int, list[tuple[str, int]]] = {}  # input -> desk values before the first apply
+        self._undo: dict[int, dict[str, Band]] = {}  # input -> the bands written since the last undo
         self._applied: dict[int, dict[str, Any]] = {}  # input -> outcome of the last apply / undo
 
     def writable(self) -> DeskEQ | None:
@@ -117,30 +143,47 @@ class DeskWriter:
             raise ValueError("this input isn't an input channel on the desk")
         if not changes:
             return self._record(index, action, [], lines)
-        raw = console.eq_raw(index, [p for p, _ in changes])
-        before = {p: v for p, v in raw.items() if isinstance(v, int)}
-        if len(before) != len(raw):
+        setting = dict(changes)
+        touched = {band_of(p) for p in setting}
+        raw = console.eq_raw(index, [p for p in {**dict.fromkeys(PATHS), **setting} if band_of(p) in touched])
+        if any(not isinstance(raw[p], int) for p in setting):
             raise ValueError("couldn't read the current desk values to keep for Undo")
         results = console.write_eq(index, changes)
-        # Undo goes back to before the first change since the last undo, for every value touched.
-        originals = dict(self._undo.get(index, []))
-        for p, _ in changes:
-            originals.setdefault(p, before[p])
-        self._undo[index] = list(originals.items())
+        # Undo goes back to before the first change since the last undo, for every band touched;
+        # but not past what someone else did to it in between.
+        written = dict(self._undo.get(index, {}))
+        for name, now in bands_of(raw).items():
+            last = written.get(name)
+            ours = last is not None and all(last.after.get(p, v) == v for p, v in now.items())
+            before = {**now, **last.before} if last is not None and ours else now
+            written[name] = Band(before, {p: setting.get(p, v) for p, v in now.items()})
+        self._undo[index] = written
         return self._record(index, action, results, lines)
 
     def undo(self, index: int) -> dict[str, Any]:
-        """Put back the desk values the first apply replaced. Only on a person's request."""
+        """Put back the desk values the first apply replaced, in the bands still as they were
+        left here; ``kept`` counts the others, changed since. Only on a person's request."""
         with self._apply_lock:
-            changes = self._undo.get(index)
-            if not changes:
+            written = self._undo.get(index)
+            if not written:
                 raise ValueError("nothing to undo")
             console = self.writable()
             if console is None:
                 raise PermissionError("writing to the desk is off (tf5.eq_write)")
+            now = self._now(console, index, written)
+            if any(v is None and w.after[p] is not None for n, w in written.items() for p, v in now[n].items()):
+                raise ValueError("the desk's EQ for this channel hasn't been read yet")
+            changes = [
+                (p, v) for n, w in written.items() if now[n] == w.after for p, v in w.before.items() if v != w.after[p]
+            ]
+            kept = sum(1 for n, w in written.items() if now[n] not in (w.after, w.before))
+            if not changes:
+                del self._undo[index]
+                raise ValueError("nothing undone: the EQ was changed since")
             results = console.write_eq(index, changes)
             del self._undo[index]
             out = self._record(index, "undo", results, [f"{p.removeprefix('PEQ/')} = {v}" for p, v in changes])
+            out["kept"] = kept
         log.info(
             "Vocal assist: undid the applied EQ on input %d on request (%d/%d confirmed by the desk)",
             index + 1,
@@ -150,7 +193,21 @@ class DeskWriter:
         return out
 
     def history(self) -> dict[str, Any]:
-        return {"undo": {str(i): True for i in self._undo}, "applied": {str(i): a for i, a in self._applied.items()}}
+        undo = {str(i): True for i in list(self._undo) if self._undoable(i)}
+        return {"undo": undo, "applied": {str(i): a for i, a in self._applied.items()}}
+
+    def _undoable(self, index: int) -> bool:
+        """Whether an undo would still change something: not once others changed it all."""
+        written = self._undo.get(index)
+        if not written or self.desk is None:
+            return False
+        now = self._now(self.desk, index, written)
+        return any(now[n] == w.after != w.before for n, w in written.items())
+
+    @staticmethod
+    def _now(console: DeskEQ, index: int, written: dict[str, Band]) -> dict[str, dict[str, Any]]:
+        """The bands in ``written`` as the desk has them."""
+        return bands_of(console.eq_raw(index, [p for w in written.values() for p in w.after]))
 
     def _record(self, index: int, action: str, results: list[dict[str, Any]], lines: list[str]) -> dict[str, Any]:
         out = {
