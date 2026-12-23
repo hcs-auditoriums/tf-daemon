@@ -3,9 +3,13 @@ CPU allows (no real-time pacing), and a desk whose EQ the stage hears."""
 
 import numpy as np
 
-from tf_daemon.audio.stage import FlatDesk
+from tf_daemon.audio.stage import FlatDesk, StageSettings, StageSource
 from tf_daemon.config import Channel
+from tf_daemon.dsp.eq import eq_curve
 from tf_daemon.dsp.ringlog import RingLog
+from tf_daemon.vocal.auto import AutoEQ
+from tf_daemon.vocal.ringout import RingOut
+from tf_daemon.vocal.session import MicChecks
 
 FS, BLOCK, HOP, FRAME = 48000, 1200, 2400, 32768
 
@@ -113,3 +117,90 @@ class RawDesk(FlatDesk):
         for p, v in changes:
             self.raw[p] = v
         return [{"path": p, "value": v, "confirmed": True, "actual": v} for p, v in changes]
+
+
+class FaderDesk(RawDesk):
+    """RawDesk (channel 0's EQ) with its fader, readable over "both protocols" and writable
+    (DeskFaders), and heard by the stage (DeskMix)."""
+
+    fader_writable = True
+
+    def __init__(self, level=-1000, on=1):
+        super().__init__()
+        self.level, self.on = level, on
+        self.fader_writes = []
+
+    def fader_db(self, x):
+        return None if x != 0 or not self.on or self.level <= -32768 else self.level / 100
+
+    def fader(self, usb):
+        return {"level": self.level, "on": self.on, "rcp_level": self.level, "rcp_on": self.on}
+
+    def write_fader(self, usb, level=None, on=None):
+        out = []
+        if on == 0:
+            self.on = 0
+            out.append({"path": "Fader/On", "value": 0, "confirmed": True, "actual": 0})
+        if level is not None:
+            self.level = level
+            out.append({"path": "Fader/Level", "value": level, "confirmed": True, "actual": level})
+        if on is not None and on != 0:
+            self.on = on
+            out.append({"path": "Fader/On", "value": on, "confirmed": True, "actual": on})
+        self.fader_writes.append((level, on))
+        return out
+
+
+PAGE = "page-a"  # the page that starts the ring-outs
+
+
+def ringout_rig(pa_leak_db=-12.0, tone_db=-120.0, tone_hz=2500.0, level=-1000, colour=()):
+    """A ring-out on input 0 of the stage, in stream time: (desk, engine, RingOut). The page
+    PAGE watches it."""
+    desk = FaderDesk(level=level)
+    st = StageSettings(
+        talkers=[0],
+        mains=(32, 33),
+        house_mic=None,
+        pa_leak_db=pa_leak_db,
+        turn_s=(600.0, 600.0),
+        tone_db=tone_db,
+        tone_hz=tone_hz,
+        tone_fed=False,  # a steady tone on stage (an instrument): the fader doesn't change it
+        speech_db=-30.0,
+        colours=[list(colour)],
+    )
+    eng = OfflineEngine(StageSource(34, BLOCK, st, desk), analyzed=[0, 32, 33])
+    checks = MicChecks(
+        eng,
+        FS,
+        inputs=None,
+        target_s=20.0,
+        max_cut_db=6.0,
+        max_boost_db=3.0,
+        mains=(32, 33),
+        eq_curve=lambda i, f: eq_curve(desk._eq(), f),
+    )
+    auto = AutoEQ(checks, desk, max_cut_db=6.0, max_boost_db=3.0)
+    r = None
+
+    def sleep(seconds):  # the loop's waits move the stage on by as much stream time
+        second = int(eng.t)
+        eng.run(max(seconds, 0.05))
+        r.touch(PAGE)
+        if int(eng.t) != second:
+            auto.tick(eng.t)  # auto EQ's loop, on the same clock
+
+    r = RingOut(
+        eng,
+        checks,
+        desk,
+        auto,
+        mains=(32, 33),
+        ceiling_db=10.0,
+        margin_db=6.0,
+        samplerate=FS,
+        clock=lambda: eng.t,
+        sleep=sleep,
+    )
+    return desk, eng, r

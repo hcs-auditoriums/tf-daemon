@@ -7,6 +7,11 @@ mutes every session channel at once, from the request itself (not via this loop)
 then puts their faders and EQ back as they were. The channels stay muted until a
 person unmutes them.
 
+Several people may have the page open. Each ring-out has an id, which a page sends with
+Mute & cancel, Done and Unmute: one meant for an earlier ring-out, or for one that is over,
+changes nothing. Mute & cancel without an id acts on whatever is running. When Done (or
+the loop stopping by itself) and Mute & cancel cross, the mute wins.
+
 What a sound engineer does by hand, in that order:
 
 1. Each mic alone (the other session mics muted). The high-pass goes on at the mic
@@ -46,8 +51,9 @@ mains, and a ramp-specific watch on the mains (ringwatch.py).
 Safety, besides Mute & cancel:
   * any change to a session channel's fader or (during 1-2) EQ that ring-out didn't
     make: an operator has taken over. It stops at once and leaves the desk alone.
-  * the page stops polling for HEARTBEAT_S while faders are being pushed: faders back
-    to where they were, stop.
+  * nobody looking after it (ringstate.Watchers: the page that started it, or one where
+    someone pressed Keep watching) polls for HEARTBEAT_S while faders are being pushed:
+    faders back to where they were, stop.
   * before starting, the fader the editor protocol reports must equal what RCP reports
     (same channel, same scale), and after every fader move RCP must follow within
     RCP_FOLLOW_S; otherwise it stops and puts the faders back.
@@ -60,9 +66,10 @@ import logging
 import math
 import threading
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from contextlib import suppress
 from typing import Any
 
 import numpy as np
@@ -71,13 +78,13 @@ from . import bands
 from .auto import PATHS, AutoEQ
 from .plan import eq_plan
 from .ports import AudioInputs, DeskFaders
+from .ringstate import NEG_INF, Mic, Watchers, shared_rings
 from .ringwatch import MainsWatch
 from .session import MicChecks
 from .targets import MIC_TYPES
 
 log = logging.getLogger(__name__)
 
-NEG_INF = -32768
 TICK_S = 0.05
 RAMP_START_DB = 10.0
 RAMP_FLOOR_DB = -20.0  # a fader lower than this starts the ramp as if it were here
@@ -106,66 +113,6 @@ MAINS_LISTEN_S = 2.0  # before touching a fader: listen to the mains this long..
 MAINS_SILENT_DB = -80.0  # ... and stop if they carry less than this (RMS dBFS): no PA, no loop to ring
 RCP_FOLLOW_S = 2.0
 LOG_KEEP = 60
-
-
-# ---------------------------------------------------------------------- per mic
-
-
-@dataclass
-class _Mic:
-    index: int
-    label: str
-    mic: str
-    style: str
-    base_level: int  # raw fader level before the session
-    base_on: int
-    base_eq: dict[str, int]
-    level: int = NEG_INF  # what we last set
-    on: int = 0
-    known_eq: dict[str, int] = field(default_factory=dict)
-    state: str = "waiting"  # waiting | ringing out | done | stopped | cancelled
-    note: str = ""
-    rings: list[dict[str, Any]] = field(default_factory=list)  # confirmed: freq, at_db, band, gain
-    ignored: list[float] = field(default_factory=list)  # steady tones, not feedback
-    notches: dict[str, dict[str, Any]] = field(default_factory=dict)  # band path -> freq, gain, q
-    first_ring_db: float | None = None
-    limit_db: float | None = None  # alone: where it last rang
-    final: int | None = None  # raw level it ends at
-    hpf_floor: float = 0.0  # Hz: the high-pass may not go below this (the mic type, a low ring)
-    shaped: list[str] = field(default_factory=list)  # the vocal curve it set, a line per band
-
-    def summary(self) -> dict[str, Any]:
-        db = lambda raw: None if raw is None or raw <= NEG_INF else round(raw / 100, 1)  # noqa: E731
-        return {
-            "index": self.index,
-            "label": self.label,
-            "mic": self.mic,
-            "style": self.style,
-            "state": self.state,
-            "note": self.note,
-            "level_db": db(self.level),
-            "on": bool(self.on),
-            "baseline_db": db(self.base_level),
-            "first_ring_db": self.first_ring_db,
-            "limit_db": self.limit_db,
-            "final_db": db(self.final),
-            "gained_db": None
-            if self.first_ring_db is None or self.limit_db is None
-            else round(self.limit_db - self.first_ring_db, 1),
-            "rings": list(self.rings),
-            "hpf_hz": (self.known_eq.get("PEQ/Bank/HPF/Frequency", 0) / 10)
-            if self.known_eq.get("PEQ/Bank/HPF/On")
-            else None,
-            "shaped": list(self.shaped),
-            "notches": [
-                {"band": _band_label(b), "freq": n["freq"], "gain": n["gain"], "q": n["q"]}
-                for b, n in self.notches.items()
-            ],
-        }
-
-
-def _band_label(path: str) -> str:
-    return {"PEQ/Bank/BandL": "L", "PEQ/Bank/Band:0": "LM", "PEQ/Bank/Band:1": "HM", "PEQ/Bank/BandH": "H"}[path]
 
 
 class Stop(Exception):  # noqa: N818 - control flow inside the loop, not an error
@@ -211,15 +158,18 @@ class RingOut:
         self._aborted = threading.Event()
         self._sleep = sleep or self._aborted.wait
         self._thread: threading.Thread | None = None
-        self.mics: list[_Mic] = []
+        self.mics: list[Mic] = []
         self.phase = "idle"  # idle | ringing out | together | tone | finished | aborted | stopped | error
         self.message = ""
         self.tone = False
         self.current: int | None = None  # the mic being rung out
         self.together_db: float | None = None  # rang with all open, at this offset re their safe levels
         self.log: deque[dict[str, Any]] = deque(maxlen=LOG_KEEP)
-        self.heartbeat = clock()
+        self.watchers = Watchers(clock)
+        self.id: str | None = None  # of the latest ring-out
         self.started: float | None = None
+        self._starting = False
+        self._ending: str | None = None  # who is ending it: cancel | finish | stop (the loop itself)
         self._held: list[int] = []
         self._rcp_due: dict[int, tuple[float, int]] = {}  # index -> (deadline, level RCP must show)
         self._handled: list[tuple[float, float]] = []  # (freq, until): rings just dealt with
@@ -234,11 +184,49 @@ class RingOut:
     def channels(self) -> set[int]:
         return {m.index for m in self.mics} if self.running else set()
 
-    def start(self, mics: list[tuple[int, str, str]], tone: bool) -> dict[str, Any]:
-        """Start a ring-out over ``[(input, mic type, EQ style)]``. Raises ValueError /
-        PermissionError (nothing changed) when it can't."""
-        if self.running:
-            raise ValueError("a ring-out is already running")
+    def start(self, mics: list[tuple[int, str, str]], tone: bool, page: str) -> dict[str, Any]:
+        """Start a ring-out over ``[(input, mic type, EQ style)]`` for the page ``page``. Raises
+        ValueError / PermissionError (nothing changed) when it can't."""
+        with self._lock:  # check and claim as one: of two overlapping starts, one wins
+            if self.running or self._starting:
+                raise ValueError("a ring-out is already running")
+            self._starting = True
+        try:
+            built = self._check_mics(mics)
+            self._join()
+            if self._thread is not None and self._thread.is_alive():
+                raise ValueError("the last ring-out is still stopping; try again")
+            self.watch.reset()
+            with self._lock:
+                self._held = [*(m.index for m in built), *self.mains]
+                for i in self._held:
+                    self.engine.acquire(i)
+                self.mics = built
+                self.tone = tone
+                self.message = "starting"
+                self.current = None
+                self.together_db = None
+                self.log.clear()
+                self.watchers.begin(page)
+                self.id = uuid.uuid4().hex
+                self.started = time.time()
+                self._rcp_due.clear()
+                self._handled.clear()
+                self._ending = None
+                self._aborted.clear()
+                self.phase = "ringing out"
+            for m in built:  # the voice, measured while it rings out (the taps are before the fader)
+                self.checks.start(m.index, live=True, mic=m.mic, style=m.style, page=page)
+            self._log("start", f"ring-out of {', '.join(m.label for m in built)} started by a person")
+            self._thread = threading.Thread(target=self._run, name="vocal-ringout", daemon=True)
+            self._thread.start()
+        finally:
+            self._starting = False
+        return self.status()
+
+    def _check_mics(self, mics: list[tuple[int, str, str]]) -> list[Mic]:
+        """Each mic as it is on the desk now. Raises ValueError / PermissionError if a ring-out
+        can't run on them. Only reads."""
         desk = self.desk
         if not (desk.eq_writable and desk.fader_writable):
             raise PermissionError("ring-out needs tf5.eq_write and tf5.fader_write")
@@ -273,7 +261,7 @@ class RingOut:
                 )
             eq_now = {p: int(v) for p, v in raw.items() if isinstance(v, int)}
             built.append(
-                _Mic(
+                Mic(
                     index,
                     label,
                     mic,
@@ -286,34 +274,26 @@ class RingOut:
                     known_eq=dict(eq_now),
                 )
             )
-        with self._lock:
-            self.mics = built
-            self.tone = tone
-            self.phase = "ringing out"
-            self.message = "starting"
-            self.current = None
-            self.together_db = None
-            self.log.clear()
-            self._aborted.clear()
-            self.heartbeat = self.clock()
-            self.started = time.time()
-            self._rcp_due.clear()
-            self._handled.clear()
-        self._held = [*(m.index for m in built), *self.mains]
-        for i in self._held:
-            self.engine.acquire(i)
-        for m in built:  # the voice, measured while it rings out (the taps are before the fader)
-            self.checks.start(m.index, live=True, mic=m.mic, style=m.style)
-        self.watch.reset()
-        self._log("start", f"ring-out of {', '.join(m.label for m in built)} started by a person")
-        self._thread = threading.Thread(target=self._run, name="vocal-ringout", daemon=True)
-        self._thread.start()
-        return self.status()
+        return built
 
-    def abort(self) -> dict[str, Any]:
+    def _end(self, how: str, session: str | None = None) -> bool:
+        """Claim the end of the running ring-out (``session``: only if it's that one). False when
+        it is being ended already; "cancel" takes over from the others, so muting always works.
+        Raises ValueError, with nothing changed, when it is over."""
+        with self._lock:
+            if not self.running or (session is not None and session != self.id):
+                raise ValueError("that ring-out is over; nothing was changed")
+            if self._ending == how or (self._ending is not None and how != "cancel"):
+                return False
+            self._ending = how
+            self._aborted.set()  # the loop stops writing
+            return True
+
+    def abort(self, session: str | None = None) -> dict[str, Any]:
         """MUTE & CANCEL: mute every session channel now, then put faders and EQ back. The
-        channels stay muted. Always allowed; needs no confirmation."""
-        self._aborted.set()
+        channels stay muted. Always allowed while one runs; needs no confirmation."""
+        if not self._end("cancel", session):
+            return self.status()  # someone else's Mute & cancel is doing it
         mics = list(self.mics)
         muted, errors = [], []
         with self._gate:  # after any write in flight; nothing from the loop after this
@@ -332,16 +312,16 @@ class RingOut:
             except Exception as e:
                 errors.append(f"{m.label}: {e}")
         self._finish_phase(
+            "cancel",
             "aborted",
-            "Muted and put back: faders and EQ as before, channels muted until you unmute them."
-            + (f" Problems: {'; '.join(errors)}" if errors else ""),
+            "Muted and put back: faders and EQ as before, channels muted until you unmute them." + _problems(errors),
         )
         log.warning("Ring-out cancelled by a person: muted %s", ", ".join(muted) or "nothing")
         return self.status()
 
-    def unmute(self) -> dict[str, Any]:
+    def unmute(self, session: str | None = None) -> dict[str, Any]:
         """After Mute & cancel: put the channels' on switches back as they were."""
-        if self.phase != "aborted":
+        if self.phase != "aborted" or (session is not None and session != self.id):
             raise ValueError("nothing to unmute")
         for m in self.mics:
             if m.base_on:
@@ -350,21 +330,45 @@ class RingOut:
         self._log("unmute", "on switches put back by a person")
         return self.status()
 
-    def finish(self) -> dict[str, Any]:
+    def finish(self, session: str | None = None) -> dict[str, Any]:
         """End the session normally: tone EQ stops, the desk stays as it is now."""
-        if not self.running:
-            raise ValueError("no ring-out is running")
-        self._aborted.set()  # the loop stops writing
+        if not self._end("finish", session):
+            return self.status()
         self.auto_off("ring-out finished")
         self._join()
+        errors = []
         if self.phase in ("ringing out", "together"):  # finished early: faders back to a safe level
-            for m in self.mics:
-                self._restore(m, on=True, eq=False)
-        self._finish_phase("finished", "Finished by a person.")
+            errors = self._faders_back("finish")
+        self._finish_phase("finish", "finished", "Finished by a person." + _problems(errors))
         return self.status()
 
-    def touch(self) -> None:
-        self.heartbeat = self.clock()
+    def _faders_back(self, how: str) -> list[str]:
+        """Every fader and on switch as before, unless Mute & cancel takes over from ``how``
+        meanwhile (nothing may unmute after it). Returns what went wrong."""
+        errors = []
+        for m in self.mics:
+            with self._gate:
+                if self._ending != how:
+                    break
+                try:
+                    self._restore(m, on=True, eq=False)
+                except Exception as e:
+                    log.exception("Ring-out couldn't put %s's fader back", m.label)
+                    errors.append(f"{m.label}: {e}")
+        return errors
+
+    def keep_watching(self, page: str, session: str | None = None) -> dict[str, Any]:
+        """A person on ``page`` looks after the running ring-out from now on, too."""
+        with self._lock:
+            if not self.running or (session is not None and session != self.id):
+                raise ValueError("that ring-out is over")
+            self.watchers.add(page)
+        self._log("watch", "another page keeps watching")
+        return self.status()
+
+    def touch(self, page: str | None) -> None:
+        """``page`` just polled."""
+        self.watchers.seen(page)
 
     def auto_off(self, why: str) -> None:
         for m in self.mics:
@@ -373,8 +377,9 @@ class RingOut:
 
     def status(self) -> dict[str, Any]:
         mics = list(self.mics)
-        shared = _shared_rings(mics)
+        shared = shared_rings(mics)
         return {
+            "id": self.id,
             "phase": self.phase,
             "running": self.running,
             "message": self.message,
@@ -415,20 +420,20 @@ class RingOut:
         except Exception as e:  # never leave faders up over something we didn't expect
             log.exception("Ring-out failed")
             how, why = "pullback", f"stopped: {e}"
-        if self._aborted.is_set():
-            return  # abort / finish own the desk now
+        try:
+            if not self._end("stop"):
+                return  # abort / finish own the desk now
+        except ValueError:
+            return  # ... and are done already
         if how == "pullback":
-            for m in self.mics:
-                try:
-                    self._restore(m, on=True, eq=False)
-                except Exception:
-                    log.exception("Ring-out couldn't put %s's fader back", m.label)
-            self._finish_phase("error" if why.startswith("stopped:") else "stopped", why + " Faders put back.")
+            errors = self._faders_back("stop")
+            phase = "error" if why.startswith("stopped:") else "stopped"
+            self._finish_phase("stop", phase, why + (_problems(errors) or " Faders put back."))
         elif how == "takeover":
             self.auto_off(why)
-            self._finish_phase("stopped", why + " The desk is left as it is.")
-        elif not self.tone:
-            self._finish_phase("finished", "Done.")
+            self._finish_phase("stop", "stopped", why + " The desk is left as it is.")
+        else:
+            self._finish_phase("stop", "finished", "Done.")
 
     def _listen_to_mains(self) -> None:
         """Ring-out hears feedback on the mains. Silent mains (the bus muted, the PA off, USB not
@@ -448,7 +453,7 @@ class RingOut:
                 "hear feedback; nothing was changed.",
             )
 
-    def _ring_out_alone(self, m: _Mic) -> None:
+    def _ring_out_alone(self, m: Mic) -> None:
         self.current = m.index
         m.state = "ringing out"
         for other in self.mics:  # the others muted while this one is rung out
@@ -463,7 +468,7 @@ class RingOut:
         self._fader(m, on=0)
         m.state = "done"
 
-    def _ramp(self, mics: list[_Mic], cap: int, alone: bool) -> None:
+    def _ramp(self, mics: list[Mic], cap: int, alone: bool) -> None:
         """Raise ``mics`` RAMP_DB at a time until the ceiling (``alone``) or ``cap`` above
         their safe levels (together), handling each ring on the way."""
         step = round(RAMP_DB * 100)
@@ -590,7 +595,7 @@ class RingOut:
         self.message = "live tone EQ: have each person talk or sing; press Done when it sounds right"
         for m in self.mics:
             if not any(i == m.index and s.live and s.running for i, s in self.checks.sessions()):
-                self.checks.start(m.index, live=True, mic=m.mic, style=m.style)
+                self.checks.start(m.index, live=True, mic=m.mic, style=m.style, page=self.watchers.starter)
             self.checks.set_reserved(m.index, self._reserved(m), hpf_floor=m.hpf_floor)
             self.auto.arm(m.index, reserved=set(m.notches))
         self._log("tone", "live tone EQ on")
@@ -605,7 +610,7 @@ class RingOut:
 
     # ------------------------------------------------------------------ rings
 
-    def _ring(self, mics: list[_Mic]) -> tuple[float, str] | None:
+    def _ring(self, mics: list[Mic]) -> tuple[float, str] | None:
         """A ring to deal with now: (freq, how) or None."""
         c = self.watch.take()
         if c is not None:
@@ -637,7 +642,7 @@ class RingOut:
         fell, broad_fell = before[0] - after[0], before[1] - after[1]
         return fell >= DROP_DB + VERIFY_EXTRA_DB and fell - max(broad_fell, DROP_DB) >= VERIFY_EXTRA_DB
 
-    def _source(self, mics: list[_Mic], freq: float) -> _Mic:
+    def _source(self, mics: list[Mic], freq: float) -> Mic:
         """With several mics open: the one the ring detector names, else the one that rang
         nearest this frequency alone, else the loudest."""
         by_index = {m.index: m for m in mics}
@@ -651,7 +656,7 @@ class RingOut:
             return min(near, key=lambda t: t[0])[1]
         return max(mics, key=lambda m: m.level)
 
-    def _notch(self, m: _Mic, freq: float, ring_db: float) -> bool:
+    def _notch(self, m: Mic, freq: float, ring_db: float) -> bool:
         """Take ``freq`` out of ``m``: with the high-pass if it's low enough, else a notch (deeper,
         or wider, if one is on it or beside it already). False when it can't."""
         if self._hpf_ring(m, freq, ring_db):
@@ -709,7 +714,7 @@ class RingOut:
 
     # ------------------------------------------------------------------ the high-pass and the vocal curve
 
-    def _hpf_on(self, m: _Mic) -> None:
+    def _hpf_on(self, m: Mic) -> None:
         """The high-pass on, at least at the mic type's floor (a higher one stays)."""
         floor = MIC_TYPES[m.mic].hpf_min_hz
         m.hpf_floor = max(m.hpf_floor, floor)
@@ -721,7 +726,7 @@ class RingOut:
         self._eq(m, [("PEQ/Bank/HPF/Frequency", round(max(f if on else 0, floor) * 10)), ("PEQ/Bank/HPF/On", 1)])
         self._log("hpf", f"{m.label}: high-pass on at {max(f if on else 0, floor):.0f} Hz ({MIC_TYPES[m.mic].label})")
 
-    def _hpf_ring(self, m: _Mic, freq: float, ring_db: float) -> bool:
+    def _hpf_ring(self, m: Mic, freq: float, ring_db: float) -> bool:
         """A low ring: raise the high-pass over it, if the voice leaves room. True if it did."""
         if freq >= HPF_RING_MAX_HZ:
             return False
@@ -745,7 +750,7 @@ class RingOut:
         return float(np.percentile(f0s, 10)) if len(f0s) >= 20 else None
 
     @staticmethod
-    def _reserved(m: _Mic) -> list[dict[str, Any]]:
+    def _reserved(m: Mic) -> list[dict[str, Any]]:
         return [
             {"band": bands.LABEL[b], "type": "bell", "freq": n["freq"], "gain": n["gain"], "q": n["q"]}
             for b, n in m.notches.items()
@@ -770,7 +775,7 @@ class RingOut:
             m.shaped = lines
             self._log("shape", f"{m.label}: vocal curve set ({m.mic}, {m.style}): " + "; ".join(lines))
 
-    def _safe(self, m: _Mic) -> int:
+    def _safe(self, m: Mic) -> int:
         """The level a mic ends at: under its limit by the margin, never above where it was."""
         if m.base_level <= NEG_INF:
             return NEG_INF
@@ -780,7 +785,7 @@ class RingOut:
 
     # ------------------------------------------------------------------ desk access (the loop's only writes)
 
-    def _fader(self, m: _Mic, level: int | None = None, on: int | None = None) -> None:
+    def _fader(self, m: Mic, level: int | None = None, on: int | None = None) -> None:
         if level is not None:
             level = max(NEG_INF, min(level, self.ceiling, 1000))
             if level == m.level:
@@ -804,7 +809,7 @@ class RingOut:
         if level is not None:
             self._rcp_due[m.index] = (self.clock() + RCP_FOLLOW_S, m.level)
 
-    def _eq(self, m: _Mic, changes: list[tuple[str, int]]) -> None:
+    def _eq(self, m: Mic, changes: list[tuple[str, int]]) -> None:
         with self._gate:
             if self._aborted.is_set():
                 raise Stop("done", "")
@@ -814,7 +819,7 @@ class RingOut:
         raw = self.desk.eq_raw(m.index, PATHS)
         m.known_eq = {p: int(v) for p, v in raw.items() if isinstance(v, int)}
 
-    def _restore(self, m: _Mic, *, on: bool, eq: bool = True) -> None:
+    def _restore(self, m: Mic, *, on: bool, eq: bool = True) -> None:
         """Fader level (and EQ) back to before the session; ``on``: the on switch too."""
         if eq:
             now = self.desk.eq_raw(m.index, PATHS)
@@ -850,7 +855,7 @@ class RingOut:
         if not (desk.eq_writable and desk.fader_writable):
             raise Stop("pullback", "stopped: the desk isn't writable any more.")
         pushing = self.phase in ("ringing out", "together")
-        if self.clock() - self.heartbeat > HEARTBEAT_S:
+        if self.watchers.away_s() > HEARTBEAT_S:
             if pushing:
                 raise Stop("pullback", "Stopped: the page stopped watching (closed or lost its connection).")
             raise Stop("takeover", "Stopped: the page stopped watching; live tone EQ is off.")
@@ -879,19 +884,19 @@ class RingOut:
         if t is not None and t is not threading.current_thread():
             t.join(timeout=5)
 
-    def _finish_phase(self, phase: str, message: str) -> None:
+    def _finish_phase(self, how: str, phase: str, message: str) -> None:
         with self._lock:
-            if self.phase in ("aborted",) and phase != "aborted":
-                return
+            if self._ending != how:
+                return  # Mute & cancel took over
             self.phase = phase
             self.message = message
             self.current = None
             for m in self.mics:
                 if m.state in ("waiting", "ringing out"):
                     m.state = "cancelled" if phase == "aborted" else "stopped"
-        for i in self._held:
-            self.engine.release(i)
-        self._held = []
+            for i in self._held:
+                self.engine.release(i)
+            self._held = []
         self._log(phase, message)
         log.info("Ring-out %s: %s", phase, message)
 
@@ -902,18 +907,9 @@ class RingOut:
 
     def close(self) -> None:
         if self.running:
-            self.abort()
+            with suppress(ValueError):  # it just ended by itself
+                self.abort()
 
 
-def _shared_rings(mics: list[_Mic]) -> list[dict[str, Any]]:
-    """Frequencies that rang on two or more mics: the system rings there (PA, room, the mics'
-    shared capsule peak), so a notch on the stereo bus would serve them all."""
-    rings = sorted((r["freq"], m.label) for m in mics for r in m.rings)
-    out: list[dict[str, Any]] = []
-    for f, label in rings:
-        if out and abs(math.log2(f / out[-1]["freq"])) < 1 / 12:
-            if label not in out[-1]["mics"]:
-                out[-1]["mics"].append(label)
-        else:
-            out.append({"freq": f, "mics": [label]})
-    return [s for s in out if len(s["mics"]) >= 2]
+def _problems(errors: list[str]) -> str:
+    return f" Problems: {'; '.join(errors)}" if errors else ""

@@ -202,6 +202,9 @@ nasality is how a person talks), and the reference is an average voice, so treat
 the result as a starting point for your ears. It analyzes the mic before the EQ
 and dynamics, so compression isn't included.
 
+If someone else is listening on that input, or left a suggestion there, starting or clearing
+asks first.
+
 **Listen live** keeps listening while the person talks instead of stopping
 after 20 s: the suggestion follows the last minute of speech and updates every
 few seconds, and the panel says whether the voice reaches the **mains** (and at
@@ -236,8 +239,9 @@ keep 6 dB of it). A ring this mic causes gets a narrow notch within a second,
 deeper if it persists, and any boost near it is taken out. It **stops itself the
 moment anyone changes that channel's EQ on the desk**, or if the desk stops being
 writable or the EQ is turned off. **Undo auto changes** puts back the EQ from
-before it was turned on, and the panel lists what it did and why. It needs
-`tf5.eq_write` too.
+before it was turned on, except bands someone else has changed since (turning it on again
+from another page doesn't change that),
+and the panel lists what it did and why. It needs `tf5.eq_write` too.
 
 **Mic type and EQ style** (pickers in the panel, remembered per input in the
 browser; defaults from `mic_type` / `eq_style`). The reference speech spectrum is
@@ -269,9 +273,11 @@ particular microphone.
 
 **Ring-out** (needs `tf5.fader_write`; offered as **Ring out…** in the panel). The
 software takes over the chosen mics' faders and EQ and does what an engineer does
-by hand. A popup stays on top the whole time with **Mute & cancel** (or Esc): it
+by hand. A popup stays on top the whole time, on every open audio page, with
+**Mute & cancel** (on the page that started it also Esc): it
 mutes every ring-out channel at once, then puts their faders and EQ back as they
-were; they stay muted until you press **Unmute**.
+were; they stay muted until you press **Unmute**. Once a ring-out is over, a cancel
+from a page that hasn't caught up changes nothing.
 
 1. One mic at a time, the others in the ring-out muted. The high-pass goes on at the
    mic type's floor (100 Hz for head-worn mics; a higher one stays). The fader starts
@@ -309,8 +315,9 @@ were; they stay muted until you press **Unmute**.
    sings, until you press **Done**.
 
 It stops on its own and hands back the desk: when anyone moves one of those faders
-or changes their EQ on the desk (it leaves everything as it is), when no page has
-been watching for 10 s while it is raising faders (faders back to where they were),
+or changes their EQ on the desk (it leaves everything as it is), when the page that
+started it has been gone for 10 s while it is raising faders (faders back to where they
+were; a reload is fine, and **Keep watching** on another page keeps it going too),
 and when the desk can't be written or a fader move isn't confirmed (faders back).
 Before it starts, the fader the TF Editor protocol reports must match the one RCP
 reports, and after every move RCP must follow; if not, it doesn't move faders.
@@ -336,10 +343,13 @@ it for taste), `auto_allowed` (false), `profiles_file` (`eq_profiles.json`),
 `mic_type` (`generic`), `eq_style` (`speech`), `ringout_ceiling_db` (6),
 `ringout_margin_db` (6). API: `GET /api/vocal/status`,
 `POST /api/vocal/start|stop|clear` `{"channel": n}` (start also takes `"live": true`,
-`"mic"` and `"style"`),
+`"mic"` and `"style"`; start, clear and auto take `"page"`, an id the page makes up, and
+answer 409 with `"taken": true` when another page is listening or left a suggestion there,
+unless `"replace": true`),
 `POST /api/vocal/apply|undo` `{"channel": n, "confirm": true}`,
 `POST /api/vocal/auto` `{"channel": n, "on": true, "confirm": true}` (or `"on": false`),
 `POST /api/vocal/auto/undo` `{"channel": n, "confirm": true}`,
-`GET /api/vocal/ringout` (the page's poll is the "someone is watching" heartbeat),
+`GET /api/vocal/ringout?page=id` (the starting page's poll is the "someone is watching" heartbeat),
 `POST /api/vocal/ringout/start` `{"mics": [{"channel": n, "mic": id, "style": id}], "tone": true,
-"confirm": true}`, `POST /api/vocal/ringout/abort` (Mute & cancel), `.../unmute`, `.../finish`.
+"page": id, "confirm": true}`, `POST /api/vocal/ringout/abort` (Mute & cancel), `.../unmute`,
+`.../finish`, `.../watch` (Keep watching; needs `"page"`), each with `"id"`: the ring-out meant.

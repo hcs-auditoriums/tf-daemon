@@ -322,7 +322,7 @@ def test_live_listening_starts_and_clears(page):
         page.evaluate(
             """(ch) => fetch('/api/vocal/clear', {method: 'POST',
                          headers: {'Content-Type': 'application/json'},
-                         body: JSON.stringify({channel: ch})})""",
+                         body: JSON.stringify({channel: ch, replace: true})})""",
             channel,
         )
     panel.get_by_role("button", name="Listen live").wait_for(timeout=5000)

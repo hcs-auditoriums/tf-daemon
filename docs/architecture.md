@@ -27,6 +27,7 @@ tf_daemon/
     profiles.py    named EQ profiles (per actor): save, recall, copy
     ports.py       what it needs from audio and the console (Protocols)
     ringout.py     ring-out: find each mic's feedback point, notch it, set safe faders
+    ringstate.py   what a ring-out tracks: each mic, and which pages are watching
     ringwatch.py   ring-out's fast watch on the mains
     module.py      VocalModule: wiring, /api/vocal routes
   audio/           ── the audio analysis module ──

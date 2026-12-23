@@ -13,7 +13,7 @@ TESTS = ROOT / "tests"
 MAX_LINES = 600
 # Files that were already longer when the limit came in. The number may only go down;
 # drop the entry once the file is under MAX_LINES.
-CEILING = {"tf_daemon/vocal/ringout.py": 920}
+CEILING = {"tf_daemon/vocal/ringout.py": 915}
 
 
 def _files(root: Path, pattern: str) -> list[Path]:
