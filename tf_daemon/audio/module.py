@@ -11,8 +11,8 @@ Routes:
   WS   /ws/audio               JSON "meta" text message, then binary frames
                                (see engine.py). Client may send
                                {"cmd": "view", "channel": <input index>} to have
-                               that input analyzed while it stays connected, and
-                               {"cmd": "reset_peak", "channel": <input index|null>}.
+                               that input analyzed while it stays connected. Nothing
+                               else: a change is a request (activity.py notes it).
                                Ring events arrive as {"type": "rings", ...} text
                                messages whenever they change. With a TF5, the
                                desk's state arrives as {"type": "tf5"} (on connect),
@@ -188,9 +188,7 @@ def _handle_client_messages(ws, engine: AudioEngine, view: list[int]) -> None:
         try:
             data = json.loads(msg)
             cmd = data.get("cmd")
-            if cmd == "reset_peak":
-                engine.reset_peak(_channel_arg(data.get("channel")))
-            elif cmd == "view":
+            if cmd == "view":
                 index = _channel_arg(data.get("channel"))
                 if index is None:
                     raise ValueError("view needs a channel")

@@ -119,6 +119,7 @@ class ServerConfig(Section):
     NAME: ClassVar[str] = "server"
     host: str = "0.0.0.0"
     port: int = 8080
+    pin_file: str = "pin.json"  # the PIN for changes, hashed; set it in the connected panel. Empty: no PINs
 
     def validate(self) -> None:
         if not 1 <= self.port <= 65535:

@@ -13,6 +13,7 @@ dist/
 config.local.toml
 qlxd_state.json
 eq_profiles.json
+pin.json
 recordings/
 *.json.tmp
 .*.tmp
