@@ -26,7 +26,8 @@ deepens them only for their own ring.
 It stops itself when the channel's EQ changes on the desk (any value it didn't
 write: an operator takes over), when the desk stops being writable, or when the
 channel's EQ is off or in 1-knob mode. Undo puts back the EQ from before it was
-turned on. Every change it makes is logged.
+turned on; turning it on where it is on already (a second page) changes nothing, that
+undo point included. Every change it makes is logged.
 """
 
 from __future__ import annotations
@@ -87,6 +88,7 @@ class AutoEQ:
         self.desk = desk
         self.max_cut = round(max_cut_db * 100)
         self.max_boost = round(max_boost_db * 100)
+        self._arming = threading.Lock()  # one arm() at a time
         self._lock = threading.Lock()
         self._channels: dict[int, _Channel] = {}
         self._stopped: dict[int, _Channel] = {}  # kept for Undo / the log after a stop
@@ -97,7 +99,14 @@ class AutoEQ:
 
     def arm(self, index: int, reserved: set[str] | None = None) -> dict[str, Any]:
         """Turn auto EQ on for ``index``. ``reserved``: band paths (BANDS) holding notches that
-        the tone loop must leave alone. Raises ValueError / PermissionError why not."""
+        the tone loop must leave alone. Already on: nothing changes. Raises ValueError /
+        PermissionError why not."""
+        with self._arming:
+            if not self.state(index)["on"]:
+                self._arm(index, reserved)
+        return self.state(index)
+
+    def _arm(self, index: int, reserved: set[str] | None) -> None:
         desk = self._writable()
         if desk.eq_target(index) is None:
             raise ValueError("this input isn't an input channel on the desk")
@@ -117,7 +126,6 @@ class AutoEQ:
             self._stopped.pop(index, None)
         self._log(ch, "on", [], "turned on by a person")
         log.info("Auto EQ on for input %d (turned on by a person)", index + 1)
-        return self.state(index)
 
     def disarm(self, index: int, reason: str = "turned off by a person") -> None:
         with self._lock:
