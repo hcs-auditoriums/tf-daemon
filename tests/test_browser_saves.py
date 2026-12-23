@@ -143,7 +143,7 @@ def test_restart_and_stop_know_about_the_other_persons_take(server, people):
 def test_wireless_hosts_follow_and_keep_each_others_changes(server, people):
     a, b = people
     sockets = []
-    b.on("websocket", sockets.append)
+    b.on("websocket", lambda ws: sockets.append(ws))  # not the bound method: some Playwright versions refuse it
     for p in people:
         p.goto(f"{server.url}/qlxd")
         p.locator(".card").first.wait_for()
