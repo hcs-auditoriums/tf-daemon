@@ -51,14 +51,17 @@ config can't take it; **Reset** takes a setting back to its default, and *change
 one that differs from it. Changes apply after a restart (**Restart now**). The whole file
 is editable as text too (the `[[channels]]` list is only there). Update now, and **Run
 another branch or commit** to try something out, are in the Software section; restarting
-and updating ask first. The page checks for updates by itself when it opens.
+and updating ask first, and again if a recording or a ring-out is running (it would be cut
+short). Several people can change settings at once; saving the text when the file has
+changed since you loaded it offers to load the new one or overwrite it. The page checks for updates by itself when it opens.
 
 A second page, **`/rf`**, is an RF spectrum analyzer for a **tinySA** on USB
 serial (connect, sweep, live trace + peak hold, waterfall, and lines at the
 QLX-D receivers' frequencies; the waterfall opens filled with the recent sweeps), ported from
 tinysa-visualizer. A third page, **`/qlxd`**, is a read-only, low-effort
 Wireless Workbench: battery runtime and RF/antenna status of **Shure QLXD4**
-receivers found on a (link-local) network interface. Each is its own module; see
+receivers found on a (link-local) network interface. People adding or removing its **Always
+monitor** addresses at the same time keep each other's changes. Each is its own module; see
 [Architecture](architecture.md).
 
 ## Multitrack recording
@@ -68,7 +71,7 @@ WAV. Tick the inputs (all of them by default), name the take if you like and pre
 (**R**); every input's level shows before and during the take, and *CLIP* stays up for 3 s.
 Recording runs on the server: closing the page doesn't stop it, and every open page shows it.
 
-Takes are listed below, newest first, to download as a ZIP or track by track, or delete. All
+Takes are listed below, newest first, to download as a ZIP or track by track, or delete (not while someone is downloading that take). All
 tracks of a take start on the same sample, so they line up when dropped into a DAW at zero.
 
 - Up to 10 s of slow disk loses nothing. Beyond that the lost part is silence in every track,

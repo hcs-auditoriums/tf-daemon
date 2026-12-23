@@ -2,7 +2,7 @@
 // settings (settings.js) and config.toml as text. Native ES module, no build step.
 // API: see tf_daemon/system.py.
 
-import { $ } from "./common.js";
+import { $, el } from "./common.js";
 import { renderSettings } from "./settings.js";
 
 const short = (rev) => (rev ? rev.slice(0, 7) : "unknown");
@@ -16,8 +16,44 @@ async function api(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `${r.status} ${r.statusText}`);
+  if (!r.ok) throw Object.assign(new Error(data.error || `${r.status} ${r.statusText}`), { data });
   return data;
+}
+
+// A question in the page, below what was pressed: resolves to the chosen value, or null
+// (Cancel, or another question took its place). ``choices``: [[button text, value], ...].
+let dismiss = null;
+function ask(below, text, choices) {
+  dismiss?.();
+  return new Promise((resolve) => {
+    const bar = el("div", "restart-bar");
+    bar.id = "ask";
+    bar.setAttribute("role", "alert");
+    const done = (value) => { bar.remove(); dismiss = null; resolve(value); };
+    dismiss = () => done(null);
+    const buttons = el("div", "controls");
+    for (const [label, value] of [...choices, ["Cancel", null]]) {
+      const b = el("button", "", label);
+      b.type = "button";
+      b.onclick = () => done(value);
+      buttons.append(b);
+    }
+    bar.append(el("span", "", text), buttons);
+    below.after(bar);
+  });
+}
+
+// POST something that restarts the server. If that would cut short a recording or a ring-out,
+// ask first; false if the answer is no.
+async function postRestarting(path, body, below, anyway) {
+  try {
+    await api("POST", path, body);
+  } catch (e) {
+    if (!e.data?.busy) throw e;
+    if (!await ask(below, `${e.message}.`, [[anyway, true]])) return false;
+    await api("POST", path, { ...body, force: true });
+  }
+  return true;
 }
 
 function setMsg(id, text, bad = false) {
@@ -69,8 +105,8 @@ async function runUpdate(ref) {
   const buttons = ["update", "check", "switch-ref"].map($);
   for (const b of buttons) b.disabled = true;
   try {
-    await api("POST", "/api/system/update", ref ? { ref } : undefined);
-    await followUpdate();
+    const below = $(ref ? "switch-ref" : "update").closest(".controls");
+    if (await postRestarting("/api/system/update", ref ? { ref } : {}, below, "Update anyway")) await followUpdate();
   } catch (e) {
     setMsg("update-msg", e.message, true);
   } finally {
@@ -156,7 +192,7 @@ async function waitForRestart() {
 async function restart() {
   if (!confirm(RESTART_ASK)) return false;
   try {
-    await api("POST", "/api/system/restart");
+    if (!await postRestarting("/api/system/restart", {}, $("restart-bar"), "Restart anyway")) return false;
   } catch (e) {
     setMsg("settings-msg", e.message, true);
     return false;
@@ -168,23 +204,28 @@ $("restart").addEventListener("click", restart);
 
 // ------------------------------------------------------------------ config.toml
 
-let savedText = "";
+let savedText = "";   // the file as loaded, and which version of it that is
+let version = null;
 const rawDirty = () => $("config").value !== savedText;
 
 // Saved to the file, not yet running: the bar with Restart now.
-function savedNotApplied(text) {
-  savedText = text;
-  if (!rawDirty() || document.activeElement !== $("config")) $("config").value = text;
+function savedNotApplied(r) {
+  showText(r);
   $("restart-bar").hidden = false;
 }
 
-async function loadConfig() {
+// Text being edited stays, with the version it was made from (Save then asks what to do).
+function showText(r, discard = false) {
+  if (rawDirty() && !discard) return;
+  savedText = $("config").value = r.text;
+  version = r.version;
+}
+
+async function loadConfig(discard = false) {
   try {
     const r = await api("GET", "/api/system/config");
-    savedText = r.text;
-    $("config").value = r.text;
+    showText(r, discard);
     $("config-path").textContent = r.path;
-    setMsg("config-msg", "");
     if (r.settings) {
       setMsg("settings-msg", "");
       renderSettings(r.settings, r.common, {
@@ -202,21 +243,37 @@ async function loadConfig() {
   }
 }
 
+// Write the box's text to the file; if the file has changed since it was loaded, ask whether
+// to load it or overwrite it. False: not written.
+async function putText(below) {
+  let base = version;
+  for (;;) {
+    const text = $("config").value;
+    try {
+      version = (await api("PUT", "/api/system/config", { text, version: base })).version;
+      savedText = text;
+      return true;
+    } catch (e) {
+      if (!e.data?.changed) throw e;
+      setMsg("config-msg", "");
+      const choice = await ask(below, `${e.message}.`, [["Load the new one", "load"], ["Overwrite it", "overwrite"]]);
+      if (choice === "load") await loadConfig(true);
+      if (choice !== "overwrite") return false;
+      base = e.data.version;
+    }
+  }
+}
+
 async function saveText(andRestart) {
   if (andRestart && !confirm(RESTART_ASK)) return;
+  const below = $("save").closest(".controls");
   setMsg("config-msg", "saving…");
   try {
-    await api("PUT", "/api/system/config", { text: $("config").value });
-    savedText = $("config").value;
-    if (!andRestart) {
-      setMsg("config-msg", "saved");
-      $("restart-bar").hidden = false;
-      await loadConfig();
-      return;
-    }
-    await api("POST", "/api/system/restart");
+    if (!await putText(below)) return;
+    $("restart-bar").hidden = false;
     setMsg("config-msg", "saved");
-    await waitForRestart();
+    if (andRestart && await postRestarting("/api/system/restart", {}, below, "Restart anyway")) await waitForRestart();
+    else await loadConfig();
   } catch (e) {
     setMsg("config-msg", e.message, true);
   }
@@ -226,6 +283,7 @@ $("save").addEventListener("click", () => saveText(false));
 $("save-restart").addEventListener("click", () => saveText(true));
 $("reload").addEventListener("click", () => {
   $("config").value = savedText;
+  dismiss?.();
   setMsg("config-msg", "");
 });
 window.addEventListener("beforeunload", (e) => {
@@ -254,5 +312,5 @@ window.addEventListener("beforeunload", (e) => {
     setConn(false, "offline");
     setMsg("update-msg", e.message, true);
   }
-  await loadConfig();
+  await loadConfig(true);
 })();

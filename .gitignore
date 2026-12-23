@@ -15,6 +15,7 @@ qlxd_state.json
 eq_profiles.json
 recordings/
 *.json.tmp
+.*.tmp
 .claude/settings.local.json
 # written on the server by deploy.sh / update.sh
 REVISION

@@ -5,7 +5,7 @@
 
 import { $, el } from "./common.js";
 
-let hooks = null;      // {busy(): string|null (a reason not to save now), saved(text)}
+let hooks = null;      // {busy(): string|null (a reason not to save now), saved(reply)}
 let rows = new Map();  // key -> {row, control, setting, status}
 const open = new Set(["common"]);   // the groups shown unfolded
 
@@ -151,7 +151,7 @@ async function save(key, value) {
     const r = await put(key, value);
     for (const t of r.settings) for (const s of t.settings) for (const e of rows.get(s.key) || []) paint(e, s);
     for (const e of entries) status(e, value === null ? "back to the default" : "saved");
-    hooks.saved(r.text);
+    hooks.saved(r);
   } catch (err) {
     for (const e of entries) { paint(e, e.setting); status(e, err.message, true); }
   }

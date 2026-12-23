@@ -6,15 +6,21 @@ Routes:
   POST /api/system/check        compare the running revision with the remote branch
   POST /api/system/update       start deploy/update.sh (pull, reinstall, restart, roll back on failure);
                                 body (optional): {ref}: a branch or commit id to run instead of
-                                update.branch, to try something out (the next plain update goes back)
+                                update.branch, to try something out (the next plain update goes back);
+                                {force: true} as for restart
   GET  /api/system/refs         the remote's branches, for picking one
   GET  /api/system/update       update progress: {state, message, from, to, running, log}
   GET  /api/system/config       config.toml text, and every setting as the file sets it
-                                (config_edit.settings: type, value, default, help, choices)
-  PUT  /api/system/config       body: {text}; validated before it is written
+                                (config_edit.settings: type, value, default, help, choices);
+                                version: which text this is
+  PUT  /api/system/config       body: {text, version: the one that was loaded}; validated before it
+                                is written. 409 {changed, version} if the file is another version
+                                by now, or no version is sent: nobody's changes are lost unseen
   PUT  /api/system/setting      body: {key, value}: one setting changed in the file (comments kept);
                                 value null takes it out (back to its default). Validated first.
-  POST /api/system/restart      restart the systemd service
+  POST /api/system/restart      restart the systemd service. 409 {busy: [...]} while something runs
+                                that this would cut short (a recording, a ring-out), unless the
+                                body is {force: true}
 
 The update runs as the service user, preferably in its own systemd unit
 (tf-daemon-update) so it survives our restart, can check the new version comes
@@ -26,6 +32,7 @@ rules for exactly the systemctl commands below.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -34,6 +41,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -212,6 +220,16 @@ def _validate_toml(text: str) -> Config:
         os.unlink(tmp)
 
 
+def _version(text: str) -> str:
+    """Names one state of the config file's text."""
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _body() -> dict[str, Any]:
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
 def _restart_now() -> None:
     log.info("Restarting tf-daemon (requested from /config)")
     try:
@@ -220,13 +238,30 @@ def _restart_now() -> None:
         log.exception("Restart command failed")
 
 
-def register_system(app: Flask, cfg: UpdateConfig, config_path: str | Path | None) -> None:
+def register_system(
+    app: Flask, cfg: UpdateConfig, config_path: str | Path | None, busy: Callable[[], list[str]] = list
+) -> None:
+    """``busy``: what is running that a restart would cut short (``modules.busy``)."""
+    config_lock = threading.Lock()  # held from reading the config file to writing it back
     cfg_file = Path(config_path).resolve() if config_path else None
     # The revision this process runs, fixed at startup: the checkout on disk
     # moves ahead of it while an update is in progress.
     running_revision = current_revision()
     updater = Updater(cfg.remote, cfg.branch, running_revision)
     bp = Blueprint("system", __name__, url_prefix="/api/system")
+
+    def read_config() -> str:
+        return cfg_file.read_text() if cfg_file is not None and cfg_file.exists() else ""
+
+    def refuse_if_busy():
+        """The 409 for a request that would restart the server now, or None to go ahead."""
+        running = busy()
+        if not running:
+            return None
+        if _body().get("force") is True:
+            log.warning("Restart asked for in spite of: %s", ", ".join(running))
+            return None
+        return jsonify({"ok": False, "error": f"{', '.join(running)} in progress", "busy": running}), 409
 
     @app.get("/config")
     def config_page():
@@ -260,7 +295,9 @@ def register_system(app: Flask, cfg: UpdateConfig, config_path: str | Path | Non
 
     @bp.post("/update")
     def update():
-        ref = (request.get_json(silent=True) or {}).get("ref") or None
+        if (refused := refuse_if_busy()) is not None:
+            return refused
+        ref = _body().get("ref") or None
         try:
             if ref is not None and not isinstance(ref, str):
                 raise ValueError("ref must be a branch name or commit id")
@@ -288,53 +325,69 @@ def register_system(app: Flask, cfg: UpdateConfig, config_path: str | Path | Non
     def get_config():
         if cfg_file is None:
             return jsonify({"ok": False, "error": "no config file in use"}), 404
-        text = cfg_file.read_text() if cfg_file.exists() else ""
+        text = read_config()
         try:
             settings = config_edit.settings(_validate_toml(text), text)
         except ValueError:
             settings = None  # the file doesn't load: edit it as text
         return jsonify(
-            {"ok": True, "path": str(cfg_file), "text": text, "settings": settings, "common": config_edit.COMMON}
+            {
+                "ok": True,
+                "path": str(cfg_file),
+                "text": text,
+                "version": _version(text),
+                "settings": settings,
+                "common": config_edit.COMMON,
+            }
         )
 
     @bp.put("/config")
     def put_config():
         if cfg_file is None:
             return jsonify({"ok": False, "error": "no config file in use"}), 404
-        text = (request.get_json(silent=True) or {}).get("text")
+        text, version = _body().get("text"), _body().get("version")
         if not isinstance(text, str):
-            return jsonify({"ok": False, "error": 'body must be {"text": "..."}'}), 400
+            return jsonify({"ok": False, "error": 'body must be {"text": "...", "version": "..."}'}), 400
         try:
             _validate_toml(text)
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 400
-        write_atomic(cfg_file, text, keep_mode=True)
+        with config_lock:
+            now = _version(read_config())
+            if version != now:
+                error = "config.toml has changed since you loaded it"
+                if version is None:  # a page from before versions, or a script
+                    error = "not saved: load config.toml again first (its version is needed to save it)"
+                return jsonify({"ok": False, "error": error, "changed": True, "version": now}), 409
+            write_atomic(cfg_file, text, keep_mode=True)
         log.info("Config written to %s", cfg_file)
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "version": _version(text)})
 
     @bp.put("/setting")
     def put_setting():
         if cfg_file is None:
             return jsonify({"ok": False, "error": "no config file in use"}), 404
-        body = request.get_json(silent=True) or {}
-        key, value = body.get("key"), body.get("value")
-        text = cfg_file.read_text() if cfg_file.exists() else ""
+        key, value = _body().get("key"), _body().get("value")
         try:
             if not isinstance(key, str):
                 raise ValueError('body must be {"key": "table.name", "value": ...}')
-            if value is None:
-                text = config_edit.unset_value(text, key)
-            else:
-                text = config_edit.set_value(text, key, config_edit.parse_value(key, value))
-            settings = config_edit.settings(_validate_toml(text), text)
+            with config_lock:
+                text = read_config()
+                if value is None:
+                    text = config_edit.unset_value(text, key)
+                else:
+                    text = config_edit.set_value(text, key, config_edit.parse_value(key, value))
+                settings = config_edit.settings(_validate_toml(text), text)
+                write_atomic(cfg_file, text, keep_mode=True)
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 400
-        write_atomic(cfg_file, text, keep_mode=True)
         log.info("Config: %s = %r", key, value)
-        return jsonify({"ok": True, "text": text, "settings": settings})
+        return jsonify({"ok": True, "text": text, "version": _version(text), "settings": settings})
 
     @bp.post("/restart")
     def restart():
+        if (refused := refuse_if_busy()) is not None:
+            return refused
         # systemctl runs inside the service it restarts, so systemd may kill it
         # before it exits and its exit code says nothing. Check permission up
         # front, answer, then restart once the response is out.
