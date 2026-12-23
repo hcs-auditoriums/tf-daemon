@@ -10,6 +10,7 @@ import { $, ctx, el, fmtHz, loadInt, save, state } from "./shared.js";
 // coming back at the same frequency, is a ring; a single tail is only possible
 // (a slowly decaying instrument note can look like one) and raises no alert.
 state.rings = [];
+state.ignoredRings = [];   // Hz, the server's list: the same on every page
 state.showRings = loadInt("tf.rings", 1) === 1;       // markers on the spectrum / waterfall
 state.showRingList = loadInt("tf.ringList", 1) === 1;  // the list over the plot
 export const SEV = {
@@ -27,6 +28,7 @@ function ago(t) {
 
 export function onRings(msg) {
   state.rings = msg.events || [];
+  state.ignoredRings = msg.ignored || [];
   state.ringingInputs = ringingInputs(state.rings);
   paintChannelTiles();
   renderRings();
@@ -86,8 +88,32 @@ function renderRings() {
   }
 
   const list = $("ring-list");
-  list.hidden = !state.showRingList || !state.rings.length;
+  list.hidden = !state.showRingList || !(state.rings.length || state.ignoredRings.length);
   if (list.hidden) return;
+  if (pressing) { redrawDue = true; return; }
+  if (ignoredLine.parentNode !== list) list.append(ignoredLine);
+  while (list.firstChild !== ignoredLine) list.firstChild.remove();
+  paintIgnored();
+  if (state.rings.length) ignoredLine.before(...ringRows());
+}
+
+// Rows are rebuilt on every message, and a button replaced between press and release gets no
+// click: the list waits while something in it is pressed.
+let pressing = false, redrawDue = false, pressTimer = 0;
+function endPress(delay) {
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => {
+    pressing = false;
+    if (redrawDue) { redrawDue = false; renderRings(); }
+  }, delay);
+}
+$("ring-list").addEventListener("pointerdown", () => { clearTimeout(pressTimer); pressing = true; });
+$("ring-list").addEventListener("click", () => endPress(0), true);   // once the button's handler has run
+for (const type of ["pointerup", "pointercancel"]) {
+  addEventListener(type, () => { if (pressing) endPress(300); });   // a drag or a scroll: no click comes
+}
+
+function ringRows() {
   const groups = groupRings(state.rings);
   const head = el("div", "rl-head");
   const toggle = el("button", "rl-toggle", `Rings · ${groups.length}`);
@@ -100,10 +126,31 @@ function renderRings() {
   clear.title = "Forget past rings (live ones stay)";
   clear.onclick = () => post("/api/audio/rings/clear");
   head.append(toggle, clear);
-  list.classList.toggle("collapsed", !ringsOpen);
+  $("ring-list").classList.toggle("collapsed", !ringsOpen);
   const rows = [head];
   if (ringsOpen) for (const g of groups.slice(0, 8)) rows.push(ringRow(g));
-  list.replaceChildren(...rows);
+  return rows;
+}
+
+// "Ignored: 2.5 kHz ×": what nobody is told about, on every page (also when the list is folded or
+// has no rings); × restores one. The line stays in place and is only rebuilt when the
+// frequencies change, so an update from the server never takes away a × being pressed.
+const ignoredLine = el("div", "rl-ignored");
+let ignoredShown = "";
+function paintIgnored() {
+  const key = state.ignoredRings.join();
+  ignoredLine.hidden = !key;
+  if (key === ignoredShown) return;
+  ignoredShown = key;
+  ignoredLine.replaceChildren("Ignored:", ...state.ignoredRings.map((f) => {
+    const item = el("span", "rl-ign", fmtHz(f)), x = el("button", "rl-x", "×");
+    x.type = "button";
+    x.title = `Report ${fmtHz(f)} again, for everyone`;
+    x.setAttribute("aria-label", `Restore ${fmtHz(f)}`);
+    x.onclick = () => post("/api/audio/rings/unignore", { freq: f });
+    item.append(x);
+    return item;
+  }));
 }
 
 // The list folds to its title bar (remembered in this browser); the header alert unfolds it.
@@ -172,7 +219,7 @@ function ringRow(g) {
   more.onclick = (ev) => { ev.stopPropagation(); toggle(); };
   const ign = el("button", "rl-btn rl-ignore", "Ignore");
   ign.type = "button";
-  ign.title = "Not feedback (a steady tone): stop reporting this frequency";
+  ign.title = "Not feedback (a steady tone): stop reporting this frequency, for everyone";
   ign.onclick = (ev) => { ev.stopPropagation(); post("/api/audio/rings/ignore", { freq: e.freq }); };
   line.append(more, ign);
   row.append(line);

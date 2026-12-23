@@ -200,6 +200,22 @@ def test_ringlog_counts_comebacks_and_ignores():
     assert not log.snapshot()["events"][0]["active"]
 
 
+def test_ringlog_restores_only_the_frequency_asked_for():
+    log = RingLog()
+    ring = [{"freq": 2500.0, "level": -30.0, "prominence": 20.0, "kind": "sustained"}]
+    log.ignore(2500.0)
+    log.ignore(2537.6)  # just outside the first one's tolerance, but 2500 is inside its own
+    log.ignore(800.0)
+    version = log.version
+    log.unignore(2500.0)
+    assert log.snapshot()["ignored"] == [2537.6, 800.0] and log.version > version  # pages are told
+    log.unignore(5000.0)  # not ignored: nothing to restore
+    assert log.snapshot()["ignored"] == [2537.6, 800.0]
+    log.unignore(2537.6)
+    log.update(0, "Main L", ring, 100.0)  # still sounding: back at the next report
+    assert [e["active"] for e in log.snapshot()["events"]] == [True]
+
+
 def test_geq_band():
     assert (geq_band(2480), geq_band(1100), geq_band(90)) == (2500, 1000, 100)
 
@@ -233,7 +249,14 @@ def test_engine_detects_the_synth_ring_and_routes_work():
         assert client.post("/api/audio/rings/ignore", json={"freq": "x"}).status_code == 400
         assert client.post("/api/audio/rings/ignore", json={"freq": 2500}).get_json()["ok"]
         assert client.get("/api/audio/rings").get_json()["ignored"] == [2500.0]
+        assert client.post("/api/audio/rings/ignore", json={"freq": 900}).get_json()["ok"]
+        assert client.post("/api/audio/rings/unignore", json={"freq": "x"}).status_code == 400  # not "all"
+        assert client.get("/api/audio/rings").get_json()["ignored"] == [2500.0, 900.0]
+        assert client.post("/api/audio/rings/unignore", json={"freq": 2500}).get_json()["ok"]
+        assert client.get("/api/audio/rings").get_json()["ignored"] == [900.0]
+        wait_until(lambda: any(e["active"] and abs(e["freq"] - 2500) < 10 for e in rings()), timeout=8)  # back
         assert client.post("/api/audio/rings/unignore", json={}).get_json()["ok"]
+        assert client.get("/api/audio/rings").get_json()["ignored"] == []
         assert client.post("/api/audio/rings/clear").get_json()["ok"]
     finally:
         app.extensions["tf_stop"]()

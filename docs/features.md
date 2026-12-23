@@ -97,7 +97,9 @@ time, plus whatever input someone is viewing. A ring shows up as:
   input it comes from (`← Pastor`) and when. Tap a line for the details: every input
   that heard it (the mains, which hear every ring, are only mentioned) and the inputs
   feeding it. **Ignore** stops reporting a frequency (a steady tone that isn't
-  feedback, until restart); **Clear** forgets past rings. The list folds to its title
+  feedback) on every input and for everyone, until restart; `Ignored: 2.5 kHz ×` at the
+  foot of everyone's list, there even with no rings, shows what is ignored, and × restores
+  it. **Clear** forgets past rings. The list folds to its title
   while an EQ band is dragged or its settings are open. **Show** hides the markers and
   the list (the alert stays).
 

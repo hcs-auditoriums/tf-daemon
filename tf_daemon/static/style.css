@@ -93,7 +93,7 @@ button.primary { background: var(--accent-bg); }
 button.primary:hover:not(:disabled) { background: #26587f; }
 
 /* Text that can be pressed: no box of its own. */
-.rl-toggle, .rl-freq, .rl-srcname, .rl-more, .rl-ignore, .vp-x, .eqp-x, .sp-x, .eqp-step, .eqp-lock, .help-row {
+.rl-toggle, .rl-freq, .rl-srcname, .rl-more, .rl-ignore, .rl-x, .vp-x, .eqp-x, .sp-x, .eqp-step, .eqp-lock, .help-row {
   background: none; border: 0; padding: 0; min-height: 0;
 }
 .vp-x, .eqp-x, .sp-x { font-size: var(--t-l); color: var(--muted); min-width: var(--h); min-height: var(--h); margin: -4px -8px -4px 0; }
@@ -581,7 +581,7 @@ button.cp-on:hover { filter: brightness(1.15); }
   font-size: var(--t-xs); font-variant-numeric: tabular-nums;
 }
 main:has(.vocal-panel:not([hidden]), .strip-panel:not([hidden])) .ring-list { right: auto; left: 52px; }
-.ring-list.collapsed { width: auto; }
+.ring-list.collapsed, .ring-list:not(:has(.rl-head)) { width: auto; }
 .rl-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .rl-toggle { font-size: var(--t-m); font-weight: 600; min-height: 36px; }
 .rl-toggle::before { content: "▾ "; color: var(--muted); }
@@ -611,9 +611,14 @@ main:has(.vocal-panel:not([hidden]), .strip-panel:not([hidden])) .ring-list { ri
 .rl-ignore { padding: 0; }
 .rl-sub, .rl-src { color: var(--muted); padding: 0 0 8px 16px; }
 .rl-sub .rl-srcname, .rl-src .rl-srcname { color: var(--text); }
+.rl-ignored { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; color: var(--muted); }
+.rl-head ~ .rl-ignored { border-top: 1px solid var(--border); }
+.rl-ign { display: flex; align-items: center; white-space: nowrap; }
+.rl-x { min-width: var(--h-s); min-height: var(--h-s); font-size: var(--t-l); color: var(--muted); }
+.rl-x:hover { color: var(--text); }
 /* While an EQ band is dragged or its settings are open: the title bar only. */
 .ring-list.eq-busy { width: auto; }
-.ring-list.eq-busy .rl-row { display: none; }
+.ring-list.eq-busy :is(.rl-row, .rl-ignored), .ring-list.eq-busy:not(:has(.rl-head)) { display: none; }
 
 /* ---------------------------------------------------------------- vocal EQ assist */
 
