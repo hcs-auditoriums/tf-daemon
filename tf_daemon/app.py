@@ -26,7 +26,7 @@ from .config import Config
 from .console.module import TF5Module
 from .console.patch import patch_from, stereo_inputs
 from .console.sim import SimConsole
-from .modules import Module
+from .modules import Module, busy
 from .qlxd.engine import QLXDEngine
 from .qlxd.module import QLXDModule
 from .record.engine import RecordEngine
@@ -162,6 +162,12 @@ def receiver_range(qlxd: QLXDEngine | None) -> RangeHint | None:
     return lambda: fit_span(r["frequency_mhz"] for r in qlxd.frequencies())
 
 
+def running_now(modules: list[Module]) -> list[str]:
+    """What a restart would cut short: each module's ``busy()``, and a ring-out."""
+    ringouts = [m.ringout for m in modules if isinstance(m, VocalModule) and m.ringout is not None]
+    return [*busy(modules), *("Ring-out" for r in ringouts if r.running)]
+
+
 def create_app(cfg: Config, modules: list[Module], start: bool = True, config_path: str | Path | None = None) -> Flask:
     """``config_path`` is the file the /config page edits (None: editing disabled)."""
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
@@ -169,7 +175,7 @@ def create_app(cfg: Config, modules: list[Module], start: bool = True, config_pa
 
     for m in modules:
         m.register(app, sock)
-    register_system(app, cfg.update, config_path)
+    register_system(app, cfg.update, config_path, busy=lambda: running_now(modules))
 
     @app.get("/")
     def index():

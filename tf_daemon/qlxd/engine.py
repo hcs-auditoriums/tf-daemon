@@ -62,6 +62,29 @@ def parse_host(entry: str) -> tuple[str, int]:
     return host, port_n
 
 
+def clean_hosts(hosts: Any, strict: bool = True) -> list[str]:
+    """Hosts typed as text or given as a list, written one way (the usual port left out), each
+    once. ``strict``: ValueError for one that isn't a host, else it stays as it is."""
+    if isinstance(hosts, str):
+        hosts = re.split(r"[\s,]+", hosts)
+    if not isinstance(hosts, list):
+        raise ValueError("hosts must be a list")
+    clean: list[str] = []
+    for h in hosts:
+        entry = str(h).strip()
+        if not entry:
+            continue
+        try:
+            host, port = parse_host(entry)
+            entry = host if port == protocol.PORT else f"{host}:{port}"
+        except ValueError:
+            if strict:
+                raise
+        if entry not in clean:
+            clean.append(entry)
+    return clean
+
+
 class QLXDEngine:
     def __init__(self, cfg: QLXDConfig) -> None:
         self.demo = cfg.source == "demo"
@@ -116,8 +139,11 @@ class QLXDEngine:
     # ------------------------------------------------------------------ settings
 
     def update_settings(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Validate, persist and apply ``{"interface": str, "hosts": [str]}`` (either key optional)."""
-        new = dict(self.settings)
+        """Validate, persist and apply ``{"interface": str, "hosts": [str]}`` (either key optional).
+
+        With ``"base": [str]``, the hosts the change was made from, what was added and removed
+        since is applied to the list as it is now, so someone else's changes stay."""
+        change: dict[str, Any] = {}
         if "interface" in body:
             iface = body["interface"]
             if iface is None:
@@ -126,22 +152,16 @@ class QLXDEngine:
                 raise ValueError("interface must be a string ('' = auto)")
             if iface and iface not in {i.name for i in list_interfaces()}:
                 raise ValueError(f"unknown interface {iface!r}")
-            new["interface"] = iface
-        if "hosts" in body:
-            hosts = body["hosts"]
-            if isinstance(hosts, str):
-                hosts = re.split(r"[\s,]+", hosts)
-            if not isinstance(hosts, list):
-                raise ValueError("hosts must be a list")
-            clean = []
-            for h in hosts:
-                if str(h).strip():
-                    host, port = parse_host(str(h))
-                    entry = host if port == protocol.PORT else f"{host}:{port}"
-                    if entry not in clean:
-                        clean.append(entry)
-            new["hosts"] = clean
+            change["interface"] = iface
+        hosts = clean_hosts(body["hosts"]) if "hosts" in body else None
+        base = clean_hosts(body["base"], strict=False) if body.get("base") is not None else None
         with self._lock:
+            if hosts is not None and base is not None:
+                kept = [h for h in clean_hosts(self.settings["hosts"], strict=False) if h in hosts or h not in base]
+                hosts = kept + [h for h in hosts if h not in base and h not in kept]
+            if hosts is not None:
+                change["hosts"] = hosts
+            new = {**self.settings, **change}
             self._write_state(new, self._known)
             self.settings = new
         self._apply_network()

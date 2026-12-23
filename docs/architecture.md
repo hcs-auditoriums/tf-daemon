@@ -6,7 +6,8 @@ tf_daemon/
   wsgi.py          gunicorn entry point (env-var configured)
   app.py           Flask app factory; the one place modules are built and wired
   config.py        typed, validated, immutable Config (one dataclass per section)
-  modules.py       Module protocol: register(app, sock) / start / stop / status;
+  modules.py       Module protocol: register(app, sock) / start / stop / status,
+                   and optionally busy(): what a restart would cut short;
                    EngineModule, the base of the RF and QLX-D modules
   files.py         write_atomic: state and config files are replaced, never half-written
   hub.py           FrameHub: latest-value broadcast shared by the modules

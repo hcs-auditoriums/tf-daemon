@@ -3,12 +3,13 @@ Audio is fed block by block, so nothing here waits for real time."""
 
 import io
 import json
+import socket
 import wave
 import zipfile
 
 import numpy as np
 import pytest
-from helpers import make_config, wait_until
+from helpers import at_once, make_config, serving, wait_until
 
 from tf_daemon.app import create_app
 from tf_daemon.config import Channel, ConfigError, RecordingConfig
@@ -215,6 +216,7 @@ def test_routes(engine, feed):
     assert [t["id"] for t in c.get("/api/record/takes").json["takes"]] == [take["id"]]
     track = c.get(f"{url}/tracks/1")
     assert len(read(io.BytesIO(track.data))) == 9600 and "02_Lead_Vox.wav" in track.headers["Content-Disposition"]
+    track.close()  # as a server does once it is sent: the take can be deleted again
     with zipfile.ZipFile(io.BytesIO(c.get(f"{url}/zip").data)) as z:
         assert z.testzip() is None
         names = {n.split("/")[1] for n in z.namelist()}
@@ -227,3 +229,96 @@ def test_routes(engine, feed):
     assert c.post(f"{url}/delete", json={}).status_code == 400
     assert c.post(f"{url}/delete", json={"confirm": True}).json == {"ok": True}
     assert c.get("/api/record/takes").json["takes"] == []
+
+
+def test_stop_ends_only_the_take_it_names(engine, feed):
+    app = create_app(make_config(), [RecordModule(engine)], start=False)
+    a, b = app.test_client(), app.test_client()
+    start = lambda c: c.post("/api/record/start", json={"inputs": [0]}).json["take"]["id"]  # noqa: E731
+    first = start(a)
+    assert b.post("/api/record/stop", json={"id": first}).status_code == 200  # someone else stops it
+    second = start(b)
+    r = a.post("/api/record/stop", json={"id": first})  # the confirm that was left open
+    assert r.status_code == 409 and "already ended" in r.json["error"]
+    assert engine.snapshot()["recording"]["id"] == second and engine._to is None
+    assert a.post("/api/record/stop", json={"id": 5}).status_code == 400
+    # Several people stopping the same take: it ends once, and nothing else does.
+    stop = lambda: app.test_client().post("/api/record/stop", json={"id": second}).status_code  # noqa: E731
+    codes = at_once([stop] * 4)
+    assert 200 in codes and set(codes) <= {200, 409}
+    assert engine.snapshot()["recording"] is None and len(engine.takes()) == 2
+    start(a)
+    assert a.post("/api/record/stop").json == {"ok": True}  # no id: whatever is recording
+
+
+def _big_take(engine):
+    """A finished take far larger than the sockets' buffers (holes: no disk used)."""
+    take = Take(engine.store.new_folder("Big"), "Big", [(0, "A"), (1, "B")], FS)
+    take.skip(FS * 400)
+    take.finish()
+    return take.folder.name
+
+
+@pytest.mark.parametrize("what", ["zip", "tracks/0"])
+def test_a_take_being_downloaded_is_not_deleted(engine, what):
+    app = create_app(make_config(), [RecordModule(engine)], start=False)
+    url = f"/api/record/takes/{_big_take(engine)}"
+    client = app.test_client()
+    delete = lambda: client.post(f"{url}/delete", json={"confirm": True})  # noqa: E731
+    count = lambda: sum(engine.store._downloads.values())  # noqa: E731
+    with serving(app) as port:
+        for _ in range(2):  # a client that goes away mid-download, twice
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+                s.sendall(f"GET {url}/{what} HTTP/1.0\r\n\r\n".encode())
+                assert s.recv(1000).startswith(b"HTTP/1.")
+                assert count() == 1
+                r = delete()
+                assert r.status_code == 409 and "downloading" in r.json["error"]
+                assert engine.takes()
+            wait_until(lambda: count() == 0)
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+            s.sendall(f"HEAD {url}/{what} HTTP/1.0\r\n\r\n".encode())  # a body never started
+            while s.recv(1000):
+                pass
+        wait_until(lambda: count() == 0)
+    assert delete().json == {"ok": True}
+    assert engine.takes() == [] and delete().status_code == 404
+
+
+def test_a_download_that_fails_lets_go_of_the_take(engine, monkeypatch):
+    client = create_app(make_config(), [RecordModule(engine)], start=False).test_client()
+    take = _big_take(engine)
+    url = f"/api/record/takes/{take}"
+
+    def fail(folder):
+        yield b"PK"
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr("tf_daemon.record.takes._zip", fail)
+    with pytest.raises(OSError):
+        client.get(f"{url}/zip").get_data()
+    assert client.get(f"{url}/tracks/7").status_code == 404
+    (engine.store.root / take / "02_B.wav").unlink()
+    assert client.get(f"{url}/tracks/1").status_code == 404
+    assert sum(engine.store._downloads.values()) == 0
+    assert client.post(f"{url}/delete", json={"confirm": True}).status_code == 200
+
+
+def test_downloads_and_deletes_at_once_never_break_a_zip(engine, feed):
+    app = create_app(make_config(), [RecordModule(engine)], start=False)
+    for _ in range(5):
+        take = Take(engine.store.new_folder("x"), "x", [(0, "A")], FS)
+        take.write(np.full((1, 48000), 0.5, np.float32))
+        take.finish()
+        url = f"/api/record/takes/{take.folder.name}"
+
+        def download(url=url):
+            with app.test_client().get(f"{url}/zip") as r:
+                if r.status_code == 404:
+                    return True
+                with zipfile.ZipFile(io.BytesIO(r.data)) as z:
+                    return z.testzip() is None and len(z.namelist()) == 2
+
+        delete = lambda url=url: app.test_client().post(f"{url}/delete", json={"confirm": True}).status_code  # noqa: E731
+        results = at_once([download, delete, download, delete])
+        assert results[0] and results[2] and {results[1], results[3]} <= {200, 404, 409}
