@@ -164,6 +164,12 @@ def receiver_range(qlxd: QLXDEngine | None) -> RangeHint | None:
     return lambda: fit_span(r["frequency_mhz"] for r in qlxd.frequencies())
 
 
+def input_label(modules: list[Module]) -> Callable[[int], str]:
+    """Integration: what the audio page calls an input, for the list of changes."""
+    audio = next((m.engine for m in modules if isinstance(m, AudioModule)), None)
+    return lambda index: (audio.inputs if audio is not None else [])[index].name
+
+
 def create_app(cfg: Config, modules: list[Module], start: bool = True, config_path: str | Path | None = None) -> Flask:
     """``config_path`` is the file the /config page edits (None: editing disabled)."""
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
@@ -173,7 +179,7 @@ def create_app(cfg: Config, modules: list[Module], start: bool = True, config_pa
     for m in modules:
         m.register(app, sock)
     register_system(app, cfg.update, config_path)
-    register_people(app)
+    register_people(app, input_label(modules))
 
     @app.get("/")
     def index():

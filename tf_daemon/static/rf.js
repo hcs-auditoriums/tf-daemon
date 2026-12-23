@@ -3,6 +3,7 @@
 
 import { $, connectWs, fitCanvas, loadItem, postJson, save } from "./common.js";
 import { addCommands } from "./keys.js";
+import { ago, onPeople, refreshPeople, who } from "./people.js";
 const canvas = $("spectrum");
 const ctx = canvas.getContext("2d");
 const wfCanvas = $("waterfall");
@@ -31,6 +32,7 @@ const state = {
   wfRows: [],        // newest first, Float32Array each
   inputsLoaded: false,
   settingsKey: "",   // last server settings shown in the inputs
+  sweptBy: "",       // who last changed the sweep, for the footer
   dirty: true,
   hover: null,
 };
@@ -115,10 +117,19 @@ async function loadHistory() {
   rebuildWaterfall();
 }
 
+// Who last set, started or stopped the sweep (people.js): asked again when it changes.
+let sweepSeen = "";
+onPeople(({ sweep: c }) => {
+  state.sweptBy = c ? `${who(c)}: ${c.what}, ${ago(c.age_s)} ago` : "";
+  renderStatus();
+});
+
 function onState(s) {
   state.snap = s;
   // Follow the server's settings (auto mode retargets the range as receivers change,
   // other viewers may start sweeps), except while this user is editing them.
+  const sweep = JSON.stringify([s.settings, s.connected, s.scanning]);
+  if (sweep !== sweepSeen) { sweepSeen = sweep; setTimeout(refreshPeople, 300); }   // once the server has noted who
   const key = JSON.stringify(s.settings);
   if (!state.inputsLoaded || (key !== state.settingsKey && !editingInputs())) loadInputs(s);
   state.settingsKey = key;
@@ -189,7 +200,7 @@ function renderStatus() {
   $("scan").classList.toggle("primary", connected && !scanning);
   $("reset-peak").disabled = !state.live;
   if (s) $("error").textContent = s.error ? `⚠ ${s.error}` : "";
-  $("info").textContent = s && s.info ? s.info.split(/\r?\n/)[0] : "";
+  $("info").textContent = [s && s.info ? s.info.split(/\r?\n/)[0] : "", state.sweptBy].filter(Boolean).join(" · ");
 }
 
 async function post(path, body) {

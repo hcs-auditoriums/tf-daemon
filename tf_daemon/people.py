@@ -1,10 +1,12 @@
-"""Who is using the pages: every open page says it is there, every page shows the others.
+"""Who is using the pages: every open page says it is there, every page shows the others and
+what was changed last (activity.py: every successful change is noted here, in one place).
 
 Routes:
   POST /api/people/here   {"tab": <random hex>, "path": "/rf", "kind": "iPad", "name": "..."}: the
                           page is on a screen. Sent every 10 s by static/people.js. ``name`` is left
                           out until the device has one. Answers {"name": <this device's>, "people":
-                          [{"name", "pages", "you"}]}
+                          [{"name", "pages", "you"}], "changes": the last ones, newest first
+                          [{"name", "what", "age_s", "you"}], "sweep": the last to the RF sweep}
   POST /api/people/bye    {"tab": ...}: the page was closed or hidden
 
 A device is a browser: a random id it keeps (static/people.js) and sends as the cookie
@@ -18,14 +20,20 @@ never a permission. Other devices' ids are never sent to a page.
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from flask import Blueprint, Flask, jsonify, request
+from flask import Blueprint, Flask, Response, jsonify, request
+
+from .activity import Activity, Change
+
+log = logging.getLogger(__name__)
 
 COOKIE = "tf_device"
 GONE_S = 35.0  # three missed 10 s hellos
@@ -35,6 +43,8 @@ MAX_TABS = 20  # per device
 
 PAGES = {"/": "Audio", "/rf": "RF", "/qlxd": "Wireless", "/record": "Record", "/config": "Config"}
 KINDS = ("iPad", "iPhone", "Android", "Windows PC", "Mac", "Linux PC", "Chromebook")
+
+READS = ("GET", "HEAD", "OPTIONS")
 
 _ID = re.compile(r"[0-9a-f]{32}")
 
@@ -119,8 +129,10 @@ class People:
         return sorted(out, key=lambda p: (not p["you"], p["name"].lower()))
 
 
-def register_people(app: Flask) -> None:
+def register_people(app: Flask, label: Callable[[int], str]) -> None:
+    """``label`` names an input (IndexError: there is no such input)."""
     people = People()
+    activity = Activity(label)
     bp = Blueprint("people", __name__, url_prefix="/api/people")
 
     def caller() -> tuple[str, str, dict[str, Any]] | None:
@@ -131,13 +143,42 @@ def register_people(app: Flask) -> None:
             return None
         return device, body["tab"][:32], body
 
+    def shown(c: Change | None, me: str) -> dict[str, Any] | None:
+        if c is None:
+            return None
+        return {
+            "name": people.name(c.device) or c.name,
+            "what": c.what,
+            "age_s": activity.age(c),
+            "you": c.device == me,
+        }
+
+    @app.after_request
+    def note_change(response: Response) -> Response:
+        if request.method not in READS and response.status_code < 300 and request.url_rule is not None:
+            device = device_id()
+            name = people.name(device) or "Unknown device"
+            try:
+                body = request.get_json(silent=True)
+                activity.record(request.url_rule.rule, body, request.view_args, device, name)
+            except Exception:  # the change is made: never fail its request over the note
+                log.exception("Could not note a change")
+        return response
+
     @bp.post("/here")
     def here():
         if (who := caller()) is None:
             return jsonify({"error": f"needs the {COOKIE} cookie and a tab"}), 400
         device, tab, body = who
         name = people.here(device, tab, str(body.get("path")), str(body.get("kind")), clean_name(body.get("name")))
-        return jsonify({"name": name, "people": people.present(device)})
+        return jsonify(
+            {
+                "name": name,
+                "people": people.present(device),
+                "changes": [shown(c, device) for c in activity.recent()],
+                "sweep": shown(activity.sweep(), device),
+            }
+        )
 
     @bp.post("/bye")
     def bye():

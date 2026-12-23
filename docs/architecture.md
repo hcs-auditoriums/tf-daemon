@@ -10,6 +10,7 @@ tf_daemon/
                    EngineModule, the base of the RF and QLX-D modules
   files.py         write_atomic: state and config files are replaced, never half-written
   hub.py           FrameHub: latest-value broadcast shared by the modules
+  activity.py      who changed what: each route that changes something, in plain words
   people.py        which devices have a page open, and what they are called (/api/people)
   sockets.py       websocket pings; a client that vanished is dropped, freeing its thread
   system.py        /config page: config.toml editing, restart, self-update (a branch or commit)
@@ -79,7 +80,7 @@ tf_daemon/
   static/          rf.html + rf.js (RF), qlxd.html + qlxd.js (wireless),
                    record.html + record.js (recording),
                    config.html + config.js + settings.js (its settings form), keys.js (all pages: shortcuts, the / command palette),
-                   people.js (all pages: who else is connected), style.css;
+                   people.js (all pages: who else is connected, who changed what), style.css;
                    the page scripts are ES modules (no build step) sharing
                    common.js ($, storage, JSON POST, reconnecting websocket,
                    canvas sizing)
@@ -181,5 +182,5 @@ the reference:
 | RF | `/rf`, `/api/rf/*`, `WS /ws/rf` | `rf/module.py`; state format in `rf/engine.py` |
 | Recording | `/record`, `/api/record/*`, `WS /ws/record` | `record/module.py`; state format in `record/engine.py` |
 | Wireless (QLX-D) | `/qlxd`, `/api/qlxd/*`, `WS /ws/qlxd` | `qlxd/module.py`; state format in `qlxd/engine.py` |
-| Who is connected | `/api/people/*` | `people.py` |
+| Who is connected | `/api/people/*` | `people.py` (the changes: `activity.py`) |
 | Config, update | `/config`, `/api/system/*` | `system.py` |

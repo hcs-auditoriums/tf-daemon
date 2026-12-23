@@ -91,3 +91,34 @@ def test_the_count_fits_the_top_bar(join, path, size):
     btn.click()
     pg.locator(".people-list li", has_text="Other").first.wait_for(timeout=20000)
     assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_a_change_shows_who_made_it_on_the_other_device(join):
+    """Peak hold on the RF page: the demo sweep is left as it is (the tests share it)."""
+    first = unique("Ring")
+    a, b = join("/rf", first), join("/rf", unique("Booth"))
+    with a.expect_response("**/api/rf/reset-peak"):
+        a.locator("#reset-peak:enabled").click(timeout=20000)
+    b.locator(".people-btn").click()
+    line = b.locator(".people-changes li", has_text=first)
+    line.wait_for(timeout=20000)
+    assert line.inner_text().startswith(f"{first} · RF peak hold reset")
+
+
+def test_the_audio_pages_peak_reset_is_a_request_too(join):
+    pg = join("/", unique("Peak"))
+    pg.locator("#trace-menu summary").click()
+    with pg.expect_response("**/api/audio/reset-peak", timeout=20000) as res:
+        pg.locator("#reset-peak").click()
+    assert res.value.ok
+
+
+def test_the_rf_page_says_who_changed_the_sweep(join):
+    """The server's answer stood in for: a real change would disturb the shared demo sweep."""
+    pg = join("/rf")
+    sweep = {"name": "<i>iPad 2", "what": "RF sweep stopped", "age_s": 130, "you": False}
+    pg.route(
+        "**/api/people/here", lambda r: r.fulfill(json={"name": "Me", "people": [], "changes": [], "sweep": sweep})
+    )
+    pg.evaluate("import('/static/people.js').then((m) => m.refreshPeople())")
+    pg.locator("#info", has_text="<i>iPad 2: RF sweep stopped, 2 min ago").wait_for(timeout=20000)

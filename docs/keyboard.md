@@ -42,7 +42,7 @@ Commands with a shortcut show it on the right.
 | | Update now… | opens the Config page and asks before pulling the update and restarting |
 | | Run another branch or commit… | opens the Config page at the branch / commit field |
 | | Restart server… | asks first; every page's live view drops for a few seconds |
-| | Connected devices, name this one… | who else is on the pages; rename this device |
+| | Connected devices, name this one… | who else is on the pages; rename this device, who changed what |
 
 ## Audio page
 

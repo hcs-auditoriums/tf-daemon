@@ -1,6 +1,6 @@
 // Who else is on the pages: a small count in the top bar ("2 others") while somebody is, and the
-// panel it opens: their names and pages, and this device's name to change. Loaded by keys.js, so
-// it is on every page. The server's side, and what a device is: tf_daemon/people.py.
+// panel it opens: their names and pages, this device's name to change, and the last changes
+// anyone made. Loaded by keys.js, so it is on every page. The server's side, and what a device is: tf_daemon/people.py and activity.py.
 
 import { $, el, loadItem, postJson, save } from "./common.js";
 
@@ -28,7 +28,9 @@ function kind() {
 
 // ------------------------------------------------------------------ saying we are here
 
-let now = { name: "", people: [] };   // the server's last answer
+let now = { name: "", people: [], changes: [], sweep: null };   // the server's last answer
+const listeners = [];
+export function onPeople(fn) { listeners.push(fn); }   // each answer: {name, people, changes, sweep}
 let timer = null, asked = 0;
 
 // Tell the server this page is on screen; its answer is everything shown here.
@@ -42,6 +44,7 @@ export async function refreshPeople() {
     now = got;
     if (!loadItem("tf.deviceName", "")) save("tf.deviceName", got.name);
     render();
+    for (const fn of listeners) fn(now);
   }
   clearTimeout(timer);
   timer = setTimeout(refreshPeople, panel ? OPEN_EVERY_MS : EVERY_MS);
@@ -77,7 +80,7 @@ function render() {
 
 // ------------------------------------------------------------------ the panel
 
-let panel = null;   // {back, list} while it is open
+let panel = null;   // {list, changes} while it is open
 
 export function openPeople() {
   if (panel) return;
@@ -110,7 +113,8 @@ export function openPeople() {
 
   const body = el("div", "people-body");
   const list = el("ul", "people-list");
-  body.append(mine, list);
+  const changes = el("ul", "people-list people-changes");
+  body.append(mine, list, el("h3", "", "Changes"), changes);
   box.append(head, body);
   back.append(box);
   back.tabIndex = -1;
@@ -118,10 +122,13 @@ export function openPeople() {
   back.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } });
   document.body.append(back);
   back.focus();
-  panel = { list };
+  panel = { list, changes };
   renderPanel();
   refreshPeople();
 }
+
+export const who = (c) => (c.you ? "You" : c.name);
+export const ago = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`);
 
 function row(...cells) {
   const li = el("li");
@@ -133,6 +140,8 @@ function renderPanel() {
   const others = now.people.filter((p) => !p.you);
   panel.list.replaceChildren(...others.map((p) => row(el("span", "people-name", p.name), el("span", "people-what", p.pages.join(", ")))));
   if (!others.length) panel.list.append(row(el("span", "people-what", "No other device")));
+  panel.changes.replaceChildren(...now.changes.map((c) => row(el("span", "people-name", `${who(c)} · ${c.what}`), el("span", "people-what", ago(c.age_s)))));
+  if (!now.changes.length) panel.changes.append(row(el("span", "people-what", "None since the server started")));
 }
 
 refreshPeople();

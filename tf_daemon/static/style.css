@@ -651,6 +651,10 @@ main:has(.vocal-panel:not([hidden]), .strip-panel:not([hidden])) .ring-list { ri
 .people-me input { flex: 1; }
 .people-list { list-style: none; margin: 0; padding: 0; }
 .people-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 0; }
+/* Who is there stays short; the changes scroll. */
+.people-body h3 { margin: 4px 0 -8px; color: var(--muted); font-size: var(--t-xs); font-weight: 600; }
+.people-changes { font-variant-numeric: tabular-nums; }
+.people-changes .people-what { flex: none; }
 .people-name { overflow-wrap: anywhere; }
 .people-what { color: var(--muted); font-size: var(--t-s); }
 

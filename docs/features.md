@@ -70,6 +70,12 @@ devices*). A browser is one device however many tabs it has, and names itself (*
 *iPad 2*, *Windows PC*) until you rename it. One that closes or hides the page is gone at once;
 one that sleeps or leaves the network within a minute.
 
+**Who changed what.** The same panel lists the last 50 changes made from the pages, newest
+first: "iPad 2 · Pastor fader · 20 s" (a drag is one line). It covers the desk, ring-out and
+auto EQ, rings, the RF sweep, recording, wireless, settings and updates; only what was changed,
+never a setting's value or the config's text. Changes made on the desk itself aren't in it, and a
+restart empties it. The RF page's footer says who last set, started or stopped the sweep.
+
 The names are only labels, kept in each browser and in this server's memory: anyone can call
 their device anything, so don't rely on them to know who somebody really is.
 
