@@ -42,7 +42,15 @@ MAX_NAME = 24
 MAX_DEVICES = 200  # remembered (for their names), the longest gone dropped first
 MAX_TABS = 20  # per device
 
-PAGES = {"/": "Audio", "/rf": "RF", "/qlxd": "Wireless", "/record": "Record", "/config": "Config"}
+PAGES = {
+    "/": "Audio",
+    "/rf": "RF",
+    "/qlxd": "Wireless",
+    "/record": "Record",
+    "/mix": "Mix",
+    "/desk": "Desk",
+    "/config": "Config",
+}
 KINDS = ("iPad", "iPhone", "Android", "Windows PC", "Mac", "Linux PC", "Chromebook")
 
 READS = ("GET", "HEAD", "OPTIONS")

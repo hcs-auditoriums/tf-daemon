@@ -150,3 +150,20 @@ def test_two_requests_at_once_are_both_noted(app):
     wait_until(lambda: len(here(clients[0])["changes"]) == 8)
     for t in threads:
         t.join()
+
+
+@pytest.mark.parametrize(
+    ("rule", "body", "args", "what"),
+    [
+        ("/api/tf5/mix/strip/<key>", {"level": -500}, {"key": "aux2"}, "AUX2 fader"),
+        ("/api/tf5/mix/strip/<key>", {"on": 0}, {"key": "st"}, "ST off"),
+        ("/api/tf5/mix/mute/<int:g>", {"on": 1}, {"g": 0}, "Mute master 1 on"),
+        ("/api/tf5/mix/geq/<key>", {"gains": {"14": -400}}, {"key": "aux2"}, "AUX2 GEQ"),
+        ("/api/tf5/param", {"func": "FX"}, {}, "FX settings"),
+        ("/api/tf5/param", {"func": ["odd"]}, {}, "Desk settings"),
+    ],
+)
+def test_the_mix_and_desk_pages_changes_in_words(rule, body, args, what):
+    log = Activity(lambda i: f"In {i}")
+    log.record(rule, body, args, "a", "iPad")
+    assert [c.what for c in log.recent()] == [what]

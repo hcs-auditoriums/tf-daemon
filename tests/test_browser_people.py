@@ -65,7 +65,7 @@ HEADER = "document.querySelector('header').getBoundingClientRect().height"
 SHOW = "document.querySelector('.people-btn').hidden = {}"
 
 
-@pytest.mark.parametrize("path", ["/", "/rf", "/qlxd", "/record", "/config"])
+@pytest.mark.parametrize("path", ["/", "/rf", "/qlxd", "/record", "/mix", "/desk", "/config"])
 @pytest.mark.parametrize("size", [*PHONES, IPAD, IPAD_UP], ids=["phone", "small-phone", "ipad", "ipad-upright"])
 def test_the_count_fits_the_top_bar(join, path, size):
     pg = join(path, unique("Me"), size, touch=True)

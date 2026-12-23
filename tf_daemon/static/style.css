@@ -157,6 +157,7 @@ header {
 nav { display: flex; gap: 4px; flex-wrap: wrap; }
 .tabs { flex-wrap: nowrap; background: none; padding: 0; }
 .tabs a { min-height: var(--h); border-radius: var(--r-m); }
+@media (max-width: 1100px) { header h1, .people-word { display: none; } .tabs a { padding: 0 8px; } }   /* a tablet: seven tabs and the menus on one row */
 
 /* Grows into what's left of the top bar; a zero basis keeps it on the first row (the ring
    alert inside shrinks instead). */
@@ -273,6 +274,13 @@ nav { display: flex; gap: 4px; flex-wrap: wrap; }
     linear-gradient(to top, transparent calc(80% - 1px), #e8edf2 calc(80% - 1px), #e8edf2 80%, transparent 80%),
     linear-gradient(to top, var(--fill) var(--fader), var(--bg) var(--fader));
 }
+/* The desk's level meter along the tile's foot (audio/meters.js). */
+.ch-chip.metered::before {
+  content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--lvl, 0) * 100%);
+  border-radius: 0 0 0 var(--r-m); background: var(--ok); transition: width 90ms linear;
+}
+.ch-chip[data-lvl="warm"]::before, .cp-meter[data-lvl="warm"] .cp-meter-fill { background: var(--warn); }
+.ch-chip[data-lvl="hot"]::before, .cp-meter[data-lvl="hot"] .cp-meter-fill { background: var(--bad); }
 .ch-title { max-height: 2.3em; overflow: hidden; font-size: var(--t-l); font-weight: 600; line-height: 1.15; }
 .ch-num { margin-right: 4px; font-size: var(--t-xs); font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ch-info { display: flex; align-items: center; gap: 4px; min-height: 18px; font-size: var(--t-xs); line-height: 1; white-space: nowrap; }
@@ -297,6 +305,7 @@ nav { display: flex; gap: 4px; flex-wrap: wrap; }
 /* A tablet: slim top rows, the height goes to the plot and the fader. A name on two lines fits. */
 @media (pointer: coarse) and (min-width: 721px) {
   header { --h: 36px; padding-block: 6px; }
+  .status { min-height: var(--h); }   /* on a row of its own (Wireless, upright): no taller when the count shows */
   .menu-panel { --h: 44px; }
   .chbar { padding-block: 6px; }
   .ch-chip { gap: 1px; height: 56px; padding: 0 14px 0 6px; }
@@ -415,7 +424,7 @@ main.page {
 }
 .page .muted { color: var(--muted); font-size: var(--t-s); margin: 0; }
 .page .muted.error { color: var(--bad); }
-.page .muted:empty { display: none; }
+.page .muted:empty:not(td) { display: none; }
 .cfg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .cfg-head input[type=search], #ref { width: min(280px, 100%); }
 .cfg-more > summary, .set-group > summary { display: flex; align-items: center; gap: 8px; min-height: var(--h); }
@@ -543,6 +552,9 @@ button.cp-on:hover { filter: brightness(1.15); }
 }
 .cp-cap::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: #1b2028; }
 .cp-track.writable { cursor: ns-resize; touch-action: none; }
+/* The desk's level, right of the cap. */
+.cp-meter { --lvl: 0; position: relative; width: 8px; margin-left: 26px; border-radius: 2px; background: var(--bg); border: 1px solid var(--border); overflow: hidden; }
+.cp-meter-fill { position: absolute; left: 0; bottom: 0; width: 100%; background: var(--ok); transition: height 90ms linear; }
 /* A finger-sized grab area around the thin track. */
 .cp-track.writable::before { content: ""; position: absolute; inset: -16px -34px; }
 .cp-track.writable .cp-cap { cursor: grab; }
@@ -559,7 +571,7 @@ button.cp-on:hover { filter: brightness(1.15); }
 .cp-fill { transition: height 90ms linear; }
 .cp-pan span { transition: left 90ms linear; }
 .cp-cap.dragging { cursor: grabbing; transition: none; box-shadow: 0 0 0 2px var(--accent), 0 1px 3px rgba(0, 0, 0, 0.5); }
-@media (prefers-reduced-motion: reduce) { .cp-cap, .cp-fill, .cp-pan span { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .cp-cap, .cp-fill, .cp-pan span, .cp-meter-fill, .ch-chip::before { transition: none; } }
 .cp-extra { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
 .cp-extra dt { color: var(--muted); }
 .cp-extra dd { margin: 0; text-align: right; }
@@ -740,7 +752,9 @@ main:has(.vocal-panel:not([hidden]), .strip-panel:not([hidden])) .ring-list { ri
 .sp-body { display: flex; flex-direction: column; gap: 12px; }
 .sp-note { margin: 0; color: var(--muted); }
 .sp-foot { font-size: var(--t-xs); }
-.sp-error { margin: 0; color: var(--bad); }
+.sp-status.bad { color: var(--bad); }
+.sp-more { display: flex; flex-direction: column; gap: 12px; }
+.sp-more > summary { color: var(--muted); }
 .sp-switches, .sp-seg { display: flex; gap: 4px; }
 .sp-toggle { font-weight: 600; color: var(--muted); min-width: 44px; }
 .sp-toggle.danger[aria-pressed="true"] { color: #fff; background: var(--bad-bg); }
@@ -851,13 +865,15 @@ div.help-row { color: var(--muted); }
   main.split:not(:has(> .pane[hidden])) > .pane.waterfall { height: calc(var(--plot-h) * 0.4); }
   .workspace { flex: none; flex-direction: column; }
   main.page { overflow: visible; }
-  /* The top bar in one or two rows (no title, the connection as its dot alone). */
+  /* The top bar in one or two rows (no title, the tabs swipe sideways, the connection as its dot alone). */
   header { gap: 8px; padding: 4px 8px; }
-  header h1 { display: none; }
   .status { flex: 0 1 auto; min-width: 0; }
   .conn { font-size: 0; }
-  .tabs { gap: 0; }
-  .tabs a { padding: 0 5px; }   /* five tabs beside the others' count, the connection and ☰ */
+  .tabs { gap: 0; flex: 1 1 calc(100% - 84px); min-width: 0; overflow-x: auto;   /* beside the dot and ☰ */
+    scrollbar-width: none; overscroll-behavior-x: contain; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { flex: none; }
+  header:has(#menus-btn) .tabs { flex-basis: 0; }   /* on its side, the ring alert is on this row too */
   .conn::before { margin: 0; }
   header > .controls { order: 6; }   /* the wireless page's: a row of their own */
   /* The audio page: tabs, the connection and ☰ on one row; a ring alert on the next; the
@@ -903,6 +919,8 @@ div.help-row { color: var(--muted); }
   .cp-fadersec { flex: none; gap: 4px; }
   .cp-fadersec .cp-value { font-size: var(--t-xl); line-height: 1.1; }
   .cp-fader { display: flex; flex-direction: column-reverse; gap: 8px; min-height: 0; padding: 8px 14px 0; }
+  .cp-meter { width: auto; height: 8px; margin: 0; flex: none; }
+  .cp-meter-fill { width: calc(var(--lvl) * 100%); height: 100% !important; transition: width 90ms linear; }
   .cp-scale { width: auto; height: 14px; margin: 0; justify-self: auto; }
   .cp-scale span { right: auto; bottom: auto; left: calc(var(--p) * 100%); transform: translateX(-50%); }
   .cp-track { width: auto; height: 36px; border-radius: var(--r-m); }

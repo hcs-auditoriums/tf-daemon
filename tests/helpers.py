@@ -107,6 +107,15 @@ def wait_page(page: Any, pred: Callable[[], Any], what: str, timeout: float = 6.
         page.wait_for_timeout(50)  # poll
 
 
+class Errors(list):
+    """The ``page`` fixture's, without what the browser notes itself: how the server
+    ends a closed socket, a refused save (409)."""
+
+    def append(self, error):
+        if not any(known in error for known in ("Invalid frame header", "received after close", "409")):
+            super().append(error)
+
+
 def wait_frames(page: Any, n: int = 3) -> None:
     """Let the page draw ``n`` frames with the option just set."""
     page.evaluate(

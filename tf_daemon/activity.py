@@ -48,8 +48,22 @@ def _fader(r: Request) -> str:
 
 
 def _strip(r: Request) -> str:
-    names = {"input": "input settings", "gate": "gate", "comp": "comp", "send": "send"}
+    names = {"input": "input settings", "eq": "EQ", "gate": "gate", "comp": "comp", "sends": "send"}
     return f"{r.usb} {names.get(str(r.body.get('section')), 'strip')}"
+
+
+def _bus(what: str) -> Callable[[Request], str]:
+    return lambda r: f"{str(r.args.get('key')).upper()} {what}"
+
+
+def _master(r: Request) -> str:
+    names = {"level": "fader", "on": "on" if r.body.get("on") else "off", "balance": "balance", "cue": "cue"}
+    return _bus(next((text for key, text in names.items() if key in r.body), "settings"))(r)
+
+
+def _param(r: Request) -> str:
+    names = {"FX": "FX settings", "Mixing": "Desk settings (delay, buses)"}
+    return names.get(str(r.body.get("func")), "Desk settings")
 
 
 def _sweep(r: Request) -> str:
@@ -94,6 +108,13 @@ CHANGES: dict[str, str | Callable[[Request], str]] = {
     "/api/tf5/fader/<int:usb>": _fader,
     "/api/tf5/eq/<int:usb>": lambda r: f"{r.usb} EQ",
     "/api/tf5/strip/<int:usb>": _strip,
+    "/api/tf5/param": _param,
+    "/api/tf5/event/recall_scene": "Scene recalled",
+    "/api/tf5/mix/strip/<key>": _master,
+    "/api/tf5/mix/assign": "DCA / mute group assignment",
+    "/api/tf5/mix/mute/<int:g>": lambda r: f"Mute master {r.args['g'] + 1} {'on' if r.body.get('on') else 'off'}",
+    "/api/tf5/mix/geq/<key>": _bus("GEQ"),
+    "/api/tf5/mix/eq/<key>": _bus("EQ"),
     "/api/vocal/start": _on_channel("mic check started"),
     "/api/vocal/stop": _on_channel("mic check stopped"),
     "/api/vocal/clear": _on_channel("mic check cleared"),

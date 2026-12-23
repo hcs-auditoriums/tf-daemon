@@ -10,7 +10,7 @@ import json
 import urllib.request
 
 import pytest
-from helpers import live_url, open_page, steady_box, wait_page
+from helpers import Errors, live_url, open_page, steady_box, wait_page
 
 pytestmark = [
     pytest.mark.skipif(not live_url(), reason="TF_DAEMON_URL not set (no live server)"),
@@ -50,15 +50,6 @@ def bands(usb):
 def wait_for(page, pred):
     """Until ``pred`` holds, with the page running meanwhile."""
     wait_page(page, pred, "the desk or the page got there", timeout=10)
-
-
-class Errors(list):
-    """The ``page`` fixture's, without what the browser notes itself: how the server
-    ends a closed socket, a refused save (409)."""
-
-    def append(self, error):
-        if not any(known in error for known in ("Invalid frame header", "received after close", "409")):
-            super().append(error)
 
 
 class Link:

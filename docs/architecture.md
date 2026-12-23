@@ -50,18 +50,33 @@ tf_daemon/
     db.py          dB conversions
   console/         ── the Yamaha TF5 over the network ──
     coverage.py    what can be read / written on the desk vs TF StageMix (docs/desk-coverage.md)
-    strip.py       gain, gate, comp, sends per channel (/api/tf5/strip): RCP sends + a simulated store
+    strip.py       input, 1-knob EQ, gate, comp, sends per channel (/api/tf5/strip): SPECS from the schema, RCP sends
+    strip_desk.py  the strip's input / EQ / dynamics on the desk (Editor protocol; channel -> input port)
+    sends.py       DeskSends: the SEND tab's sends (AUX level / ON / pre / pan, FX, MONO) from and
+                   to the desk over the editor protocol, in place of strip.py's once it is synced
+    buses.py       Buses: the Mix page (/mix, /api/tf5/mix): AUX / ST / MONO / MATRIX / DCA masters,
+                   DCA and mute group assignment, mute masters, cue; the one AUX 1-20 <-> Mix / StMix map
+    busproc.py     BusProcessing: the buses' 31-band GEQ (12-band rule) and PEQ (/api/tf5/mix/geq|eq)
     patch.py       which console source each USB capture channel carries
     rcp.py         TF5Client: names, faders, sends over RCP (TCP 49280)
+    meters.py      MeterClient: level meters over RCP (mtrstart, read-only); probe CLI
     module.py      TF5Module: /api/tf5/* routes, console data for the audio page
+    desk.py        the Desk page's reads (/desk, /api/tf5/{scenes,recorder,fx,delay,selected}):
+    scenes.py        scene banks A/B, current scene, recall (store / undo: no known command)
+    recorder.py      USB recorder status, read-only (TRANSPORT_OPS: verified op strings go here)
+    effects.py       FX 1/2, insert FX (raw parameter values), ST IN / matrix delay
+    feed.py        WS /ws/tf5: the Desk and Mix pages' data, pushed when its version changes (no polling)
     sim.py         simulated TF5 (demo mode, tests): sim_rcp.py + sim_editor.py as one desk
     sim_rcp.py     its RCP side
-    sim_editor.py  its TF Editor side, with synthetic parameter dumps
-    editor/        the EQ over the TF Editor protocol (TCP 50368)
+    sim_editor.py  its TF Editor side: all 10 functions, set-param echo, scene recall
+    sim_tree.py    its parameter data: dumps from the real V4.55 tree, demo values
+    editor/        the TF Editor protocol (TCP 50368): EQ and the rest of the desk
       codec.py     wire format: elements, messages, frames
-      guard.py     what may be sent: read-only unless a person asked for a write
-      dump.py      the console's parameter tree and data image; a channel's EQ
-      client.py    TFEditorClient: session, sync, keepalive, confirmed writes
+      guard.py     what may be sent: read-only unless a person asked for a write;
+                   the write families and their config switches
+      tree.py      the TF5's V4.55 parameter tree (tf5_v455.json): tags, MD5s, schema
+      dump.py      a function's parameter tree and data image (MMSXLIT); a channel's EQ
+      client.py    TFEditorClient: session, sync of every function, keepalive, confirmed writes
       __main__.py  read-only probe CLI
   rf/              ── the RF (tinySA) module ──
     devices.py     TinySADevice (tsapython, USB serial), SimTinySA
@@ -82,12 +97,17 @@ tf_daemon/
     module.py      /qlxd page, HTTP + WebSocket routes
   static/          rf.html + rf.js (RF), qlxd.html + qlxd.js (wireless),
                    record.html + record.js (recording),
+                   mix.html + mix.js (the desk's buses, DCAs, mute groups, cue) with
+                   mix/geq.js (a bus's GEQ), mix/peq.js (a bus's PEQ),
+                   desk.html + desk.js + desk.css (scenes, recorder, FX, delay)
+                   with desk/: scenes.js, recorder.js, effects.js, ui.js;
+                   deskfeed.js (both: WS /ws/tf5, and no desk writes from a page that lost it);
                    config.html + config.js + settings.js (its settings form), keys.js (all pages: shortcuts, the / command palette),
                    people.js (all pages: who else is connected, who changed what),
                    pin.js (the PIN's dialogs), style.css;
                    the page scripts are ES modules (no build step) sharing
-                   common.js ($, storage, JSON POST, reconnecting websocket,
-                   canvas sizing)
+                   common.js ($, el, storage, JSON POST / PUT, reconnecting websocket,
+                   canvas sizing, the fader law)
     index.html     the audio page; app.js draws it and starts everything
     audio/         its ES modules (no build step): shared.js (canvas, state),
                    plot.js (geometry, grid, traces, hover), socket.js (/ws/audio),
@@ -98,8 +118,8 @@ tf_daemon/
                    eqbar.js (EQ toolbar), live.js (no desk writes from a page
                    that lost the connection), strip.js +
                    dyngraph.js (gain / gate / comp / sends panel), profiles.js (EQ profiles),
-                   ringout.js (ring-out dialog), commands.js (its shortcuts and
-                   palette commands)
+                   ringout.js (ring-out dialog), meters.js (the desk's level meters),
+                   commands.js (its shortcuts and palette commands)
 ```
 
 Data flow:
@@ -183,7 +203,7 @@ the reference:
 |---|---|---|
 | Pages, status | `GET /`, `GET /api/status` (per-module counters) | `app.py` |
 | Audio | `/api/audio/*`, `WS /ws/audio` | `audio/module.py`; binary frame format in `audio/engine.py` |
-| TF5 console | `/api/tf5/*` | `console/module.py` |
+| TF5 console | `/api/tf5/*`, `/desk` | `console/module.py`, `console/desk.py` |
 | Vocal assist | `/api/vocal/*` | `vocal/module.py` |
 | RF | `/rf`, `/api/rf/*`, `WS /ws/rf` | `rf/module.py`; state format in `rf/engine.py` |
 | Recording | `/record`, `/api/record/*`, `WS /ws/record` | `record/module.py`; state format in `record/engine.py` |

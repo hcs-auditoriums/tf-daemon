@@ -230,7 +230,10 @@ function ringRow(g) {
     where.append("Heard on ");
     (mics.length ? mics : heard).forEach((x, i) => { if (i) where.append(", "); where.append(inputLink(x.label, x.channel, false)); });
     if (mics.length && buses) where.append(" and the mains");
-    where.append(` · GEQ ${fmtBand(e.geq)}`);
+    const geq = el("a", "", `GEQ ${fmtBand(e.geq)}`);   // the stereo bus's GEQ on the Mix page, that band marked
+    geq.href = `/mix?geq=st&hz=${e.geq}`;
+    geq.onclick = (ev) => ev.stopPropagation();
+    where.append(" · ", geq);
     row.append(where);
     if (fed) row.append(sourcesLine(fed));
   }

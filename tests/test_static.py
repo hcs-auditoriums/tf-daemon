@@ -1,5 +1,6 @@
 """Cheap checks on the page scripts (there is no browser in the test run)."""
 
+import posixpath
 import re
 from pathlib import Path
 
@@ -104,12 +105,17 @@ SCRIPTS = [
     "rf.js",
     "qlxd.js",
     "record.js",
+    "mix.js",
+    "desk.js",
     "config.js",
     "settings.js",
     "keys.js",
     "people.js",
     "pin.js",
+    "deskfeed.js",
     *sorted(f"audio/{p.name}" for p in (STATIC / "audio").glob("*.js")),
+    *sorted(f"mix/{p.name}" for p in (STATIC / "mix").glob("*.js")),
+    *sorted(f"desk/{p.name}" for p in (STATIC / "desk").glob("*.js")),
 ]
 
 
@@ -142,39 +148,55 @@ def _exports(js: str) -> set[str]:
 def test_page_imports_resolve():
     """Every name a module imports is exported by the module it names (a typo there is
     a SyntaxError that stops the whole page), and every shared module is reachable."""
+    # Each script read and parsed once, paths joined as strings: file system calls are slow
+    # on a mounted source tree.
+    sources = {posixpath.normpath(name): (STATIC / name).read_text(encoding="utf-8") for name in SCRIPTS}
+    exports: dict[str, set[str]] = {}
     reached = set()
     for name in SCRIPTS:
-        path = STATIC / name
-        src = path.read_text(encoding="utf-8")
-        for names, target in re.findall(r"\bimport\s*\{([^}]*)\}\s*from\s*\"([^\"]+)\"", src):
-            dest = (path.parent / target).resolve()
-            assert dest.exists(), f"{name} imports missing {target}"
-            reached.add(dest.name)
-            missing = {n.strip() for n in names.split(",")} - _exports(dest.read_text(encoding="utf-8"))
+        for names, target in re.findall(r"\bimport\s*\{([^}]*)\}\s*from\s*\"([^\"]+)\"", sources[name]):
+            dest = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+            assert dest in sources, f"{name} imports missing {target}"
+            reached.add(posixpath.basename(dest))
+            if dest not in exports:
+                exports[dest] = _exports(sources[dest])
+            missing = {n.strip() for n in names.split(",")} - exports[dest]
             assert not missing, f"{name} imports {sorted(missing)} that {target} doesn't export"
-        for target in re.findall(r"^import\s*\"([^\"]+)\"", src, re.M):  # for its side effects only
-            dest = (path.parent / target).resolve()
-            assert dest.exists(), f"{name} imports missing {target}"
-            reached.add(dest.name)
+        for target in re.findall(r"^import\s*\"([^\"]+)\"", sources[name], re.M):  # for its side effects only
+            dest = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+            assert dest in sources, f"{name} imports missing {target}"
+            reached.add(posixpath.basename(dest))
     assert reached == {
         "common.js",
+        "deskfeed.js",
         "keys.js",
         "people.js",
         "pin.js",
         "settings.js",
-        *(p.name for p in (STATIC / "audio").glob("*.js")),
+        *(p.name for d in ("audio", "mix", "desk") for p in (STATIC / d).glob("*.js")),
     }
 
 
 @pytest.mark.parametrize(
-    ("page", "script"), [("index", "app"), ("rf", "rf"), ("qlxd", "qlxd"), ("record", "record"), ("config", "config")]
+    ("page", "script"),
+    [
+        ("index", "app"),
+        ("rf", "rf"),
+        ("qlxd", "qlxd"),
+        ("record", "record"),
+        ("mix", "mix"),
+        ("desk", "desk"),
+        ("config", "config"),
+    ],
 )
 def test_pages_load_as_modules(page, script):
     html = (STATIC / f"{page}.html").read_text(encoding="utf-8")
     assert f'<script type="module" src="/static/{script}.js"></script>' in html
 
 
-@pytest.mark.parametrize("page", ["index.html", "rf.html", "qlxd.html", "record.html", "config.html"])
+@pytest.mark.parametrize(
+    "page", ["index.html", "rf.html", "qlxd.html", "record.html", "mix.html", "desk.html", "config.html"]
+)
 def test_every_page_has_tab_shortcuts(page):
     html = (STATIC / page).read_text(encoding="utf-8")
     assert '<script type="module" src="/static/keys.js"></script>' in html and 'class="tabs"' in html

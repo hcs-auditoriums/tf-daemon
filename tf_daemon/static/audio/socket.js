@@ -4,11 +4,13 @@
 import { onConsoleChanges, onConsoleSnapshot } from "./console.js";
 import { buildChannelPicker, markSelected, selectInput } from "./controls.js";
 import { onConsoleEq } from "./eq.js";
+import { onConsoleMeters } from "./meters.js";
 import { autoRange } from "./range.js";
 import { deskArrived, deskLost, eqArrived, heard, linkFresh, linkOpened } from "./live.js";
 import { onRings } from "./rings.js";
 import { connectWs } from "../common.js";
 import { $, state } from "./shared.js";
+import { onStripPush } from "./strip.js";
 import { wfPush } from "./waterfall.js";
 
 let sock = null;
@@ -26,6 +28,8 @@ export function connect() {
       else if (msg.type === "tf5") { onConsoleSnapshot(msg); deskArrived(); }
       else if (msg.type === "tf5-changes") onConsoleChanges(msg);
       else if (msg.type === "tf5-eq") { onConsoleEq(msg); if (msg.index === state.input) eqArrived(); }
+      else if (msg.type === "tf5-meters") onConsoleMeters(msg);
+      else if (msg.type === "tf5-strip") onStripPush(msg);
       else onMeta(msg, ws);
     },
   });

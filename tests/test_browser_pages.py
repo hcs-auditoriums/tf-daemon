@@ -18,6 +18,8 @@ READY = {
     "/rf": "#conn.ok",
     "/qlxd": ".card",
     "/record": ".rec-input",
+    "/mix": ".mx-strip",
+    "/desk": "#scene-rows tr",
     "/config": ".set-row",
 }
 
@@ -29,6 +31,26 @@ def test_no_page_scrolls_sideways(page, path):
         open_page(page, path)
         page.locator(READY[path]).first.wait_for(timeout=8000)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+
+
+@pytest.mark.parametrize("path", READY)
+def test_the_current_tab_is_in_view_on_a_phone(page, path):
+    page.set_viewport_size({"width": 390, "height": 844})
+    open_page(page, path)
+    page.wait_for_function(
+        """() => { const bar = document.querySelector("nav.tabs").getBoundingClientRect(),
+            tab = document.querySelector("nav.tabs [aria-current]").getBoundingClientRect();
+            return tab.left >= bar.left - 1 && tab.right <= bar.right + 1; }""",
+        timeout=3000,
+    )
+
+
+def test_blank_table_cells_keep_their_place(page):
+    open_page(page, "/desk")
+    page.locator("#scene-rows tr").first.wait_for(timeout=8000)
+    page.wait_for_function(
+        """() => [...document.querySelectorAll("#scene-rows td")].every(c => c.getClientRects().length)""", timeout=3000
+    )
 
 
 def test_rf_settings_fold_behind_a_button_on_a_phone_only(page):

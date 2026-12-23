@@ -1,13 +1,14 @@
 """A channel's gain / gate / comp / sends panel (audio/strip.js) in a real (headless) browser,
 against the demo server: opened from the sidebar's tool row (IN, EQ, GATE, COMP, SEND, lit when
-that part is on), each tab changes what it shows. On a server of its own (``own_server``).
+that part is on), each tab changes what it shows. On a server of its own (``own_server``). Also the
+desk's level meters on the channel tiles and beside the fader (audio/meters.js).
 Fixtures in conftest.py, like tests/test_browser.py.
 """
 
 from __future__ import annotations
 
 import pytest
-from helpers import get_json, live_url, open_page, wait_page
+from helpers import get_json, live_url, open_page, put_json, wait_page
 
 pytestmark = [pytest.mark.skipif(not live_url(), reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
 pytest.importorskip("playwright.sync_api", reason="Playwright not installed (the dev image has it)")
@@ -46,8 +47,23 @@ def test_strip_panel_tabs_change_the_channel(own_server, page):
 
     panel.get_by_role("tab", name="Comp").click()
     panel.locator(".dyn-graph").wait_for(timeout=2000)
-    panel.get_by_role("button", name="Hard").click()
-    wait_page(page, lambda: strip()["comp"]["values"]["knee"] == "hard", "a hard knee")
+    knee = "SOFT-2" if before["comp"]["values"]["knee"] == "HARD" else "HARD"
+    panel.get_by_role("button", name=knee, exact=True).click()
+    wait_page(page, lambda: strip()["comp"]["values"]["knee"] == knee, f"knee {knee} on the desk")
+    page.wait_for_function(  # the desk's echo is reported
+        "document.querySelector('#strip-panel .sp-status').textContent === 'Confirmed by the desk.'", timeout=4000
+    )
+
+    # The Input tab: the source row (INPUT, with its port) is shown, not changeable from here.
+    panel.get_by_role("tab", name="Input").click()
+    source = panel.get_by_role("group", name="Source")
+    assert source.get_by_role("button", name="INPUT").get_attribute("aria-pressed") == "true"
+    assert source.get_by_role("button", name="USB").is_disabled()
+
+    # The EQ tab: the desk's EQ type and 1-knob EQ.
+    panel.get_by_role("tab", name="EQ").click()
+    panel.get_by_text("BOLD").wait_for(timeout=2000)
+    panel.get_by_label("Level").wait_for(timeout=2000)
 
     page.keyboard.press("Escape")
     panel.wait_for(state="hidden", timeout=2000)
@@ -56,3 +72,37 @@ def test_strip_panel_tabs_change_the_channel(own_server, page):
     level = panel.get_by_label(f"{send['name']} level")
     level.evaluate("(e) => { e.value = '500'; e.dispatchEvent(new Event('input', {bubbles: true})); }")
     wait_page(page, lambda: strip()["sends"]["mixes"][0]["level"] == -25, f"{send['name']} at -25 dB")
+
+    # A change made at the desk reaches the open panel (pushed over /ws/audio, tf5-strip).
+    panel.get_by_role("tab", name="Gate").click()
+    put_json(f"/api/tf5/strip/{USB}", {"section": "gate", "changes": {"on": gate_on}})
+    page.wait_for_function(
+        f"document.querySelector('#strip-panel .sp-switches button').getAttribute('aria-pressed') === '{str(gate_on).lower()}'",
+        timeout=4000,
+    )
+
+
+def test_desk_meters_show_on_the_tiles_and_beside_the_fader(page):
+    """The desk's level meters (audio/meters.js): a bar on each tile, one beside the sidebar fader."""
+    open_page(page, "/")
+    page.wait_for_function("document.querySelectorAll('#channels .ch-chip').length >= 4", timeout=8000)
+    page.locator("#channels .ch-chip", has_text="Lead Vox").click()
+    page.wait_for_function(  # a talking channel's tile bar moves; an unused one stays empty
+        """(() => {
+          const chip = (i) => document.querySelector(`#channels .ch-chip[data-input='${i}']`);
+          return chip(1).classList.contains('metered') && Number(chip(1).style.getPropertyValue('--lvl')) > 0
+            && Number(chip(20).style.getPropertyValue('--lvl')) === 0;
+        })()""",
+        timeout=8000,
+    )
+    # One check in the page: the panel can be rebuilt once while the channel's data loads, so
+    # separate reads could land on different bars. Filled, readout in dBFS, as tall as the fader.
+    page.wait_for_function(
+        """(() => {
+          const m = document.querySelector('#console-panel .cp-meter');
+          return !!m && parseFloat(m.firstChild.style.height) > 0
+            && (m.getAttribute('aria-valuetext') || '').includes('dBFS')
+            && m.getBoundingClientRect().height > 100;
+        })()""",
+        timeout=8000,
+    )

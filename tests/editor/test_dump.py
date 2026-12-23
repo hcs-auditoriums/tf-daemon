@@ -27,7 +27,19 @@ from tf_daemon.console.editor.dump import Dump, channel_eq, dump_blob
 def test_dump_parses_header_and_tree(mixing):
     assert mixing.func == "Mixing" and mixing.desc_md5 == DESC_MD5["Mixing"]
     names = [c.name for c in mixing.root.children]
-    assert names == ["InputChannel", "StInChannel", "Mix", "Stereo"]
+    assert names == [  # the V4.55 tree (tf5_v455.json), the console's order
+        "InputChannel",
+        "StInChannel",
+        "FxRtnChannel",
+        "Group",
+        "Mix",
+        "StMix",
+        "Matrix",
+        "FxBus",
+        "Stereo",
+        "Mono",
+        "DCA",
+    ]
     ic = mixing.root.child("InputChannel")
     assert ic.arraysize == 40
     assert len(mixing.data) == mixing.root.datasize
@@ -174,7 +186,7 @@ def test_channel_eq_stereo_bus(mixing):
     assert st_r["bands"][2]["gain"] == -3.0
 
 
-@pytest.mark.parametrize("kind, x", [("InCh", 40), ("InCh", -1), ("St", 2), ("Mix", 0), ("FxRtn", 0)])
+@pytest.mark.parametrize("kind, x", [("InCh", 40), ("InCh", -1), ("St", 2), ("Mix", 8), ("Group", 0), ("FxRtn", 0)])
 def test_channel_eq_missing(mixing, kind, x):
     assert channel_eq(mixing, kind, x) is None
 
