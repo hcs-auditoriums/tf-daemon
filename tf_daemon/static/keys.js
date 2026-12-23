@@ -14,6 +14,8 @@
 // and a command whose `when()` is false lets the key through (Ctrl+Z with no EQ to undo).
 
 import { el } from "./common.js";
+import { openPeople } from "./people.js";
+import { openPin, pinState, pinTitle } from "./pin.js";
 
 // A command: {title, run, keys?: [...], when?: () => bool, group?: "EQ", help?: false}. A provider
 // is a function returning commands, called each time the palette opens (e.g. one per channel).
@@ -50,8 +52,14 @@ addCommands(() => [
 async function restartServer() {
   if (!confirm("Restart tf-daemon now? Every page loses its live view for a few seconds.")) return;
   try {
-    const r = await fetch("/api/system/restart", { method: "POST" });
-    const data = await r.json().catch(() => ({}));
+    const send = (body) => fetch("/api/system/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    let r = await send({});
+    let data = await r.json().catch(() => ({}));
+    if (data.busy) {   // a recording or a ring-out would be cut short
+      if (!confirm(`${data.error}. Restart anyway?`)) return;
+      r = await send({ force: true });
+      data = await r.json().catch(() => ({}));
+    }
     if (!r.ok) alert(`Couldn't restart: ${data.error || r.statusText}`);
   } catch (e) { alert(`Couldn't restart: ${e.message}`); }
 }
@@ -65,6 +73,8 @@ addCommands(() => [
     when: () => !!document.documentElement.requestFullscreen,
     run: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}) },
   { title: "Reload page", group: "Window", run: () => window.location.reload() },
+  { title: "Connected devices, name this one…", group: "Server", run: openPeople },
+  { title: pinTitle(), group: "Server", when: () => pinState().available, run: openPin },
   { title: "Keyboard shortcuts and commands", keys: ["?"], group: "Help", run: () => openHelp() },
 ]);
 

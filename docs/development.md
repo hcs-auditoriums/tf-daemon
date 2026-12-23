@@ -61,8 +61,8 @@ Shortcuts. These start the container if it isn't running. Use `./dev` on macOS /
 `dev` in Windows `cmd` and `.\dev` in PowerShell:
 
 ```bash
-./dev quick                          # fix, format, type-check, all but the slow tests (~5 s)
-./dev check                          # the same with every test (~20 s): before committing
+./dev quick                          # fix, format, type-check, all but the slow tests (~12 s)
+./dev check                          # the same with every test (~50 s): before committing
 ./dev shell                          # bash in the container
 ./dev test                           # all tests, in parallel
 ./dev test tests/test_tf5.py -k reconnects   # any pytest arguments
@@ -90,15 +90,17 @@ The full `docker compose` commands they run:
 | Stop | `docker compose down` |
 | Rebuild after a dependency change | `docker compose up -d --build` |
 
-Inside the container, `pytest` runs on every core (`PYTEST_ADDOPTS` in
-`compose.yaml`) and includes `tests/test_live.py`, which checks a running
+Inside the container, `pytest` runs in parallel (`PYTEST_ADDOPTS` in `compose.yaml`) on three
+quarters of the cores, leaving the rest to the simulated devices, which run in real time, and includes `tests/test_live.py`, which checks a running
 server end to end: every simulated device up, the pages, the console's names
 and EQ, and the WebSockets. `tests/test_browser.py` loads the pages in headless
 Chromium (Playwright, in the dev image) and fails on any script error, a plot
 that stops drawing, or a control that no longer works. Both run against a
 private demo server that `tests/conftest.py` starts for the run (a free port,
 throwaway state files), not the dev server on :8080: saving a file doesn't
-restart it mid-test, and the tests can't change your demo. It only starts when
+restart it mid-test, and the tests can't change your demo. That server is shared and refuses
+changes; a test that makes any uses the `own_server` fixture, a server for it alone, so tests
+can't disturb each other. It only starts when
 the run includes those tests, so `pytest tests/test_dsp.py` stays instant. Set
 `TF_DAEMON_URL` to use a server of your own instead (outside the container the
 browser tests also need `pip install playwright && playwright install chromium`).

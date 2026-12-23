@@ -6,6 +6,7 @@
 [server]
 host = "0.0.0.0"
 port = 8080
+pin_file = ".dev/pin.json"   # a PIN set in the dev app isn't the real one
 
 [qlxd]
 state_file = ".dev/qlxd_state.json"   # keep dev edits out of the real state file

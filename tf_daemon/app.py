@@ -26,7 +26,9 @@ from .config import Config
 from .console.module import TF5Module
 from .console.patch import patch_from, stereo_inputs
 from .console.sim import SimConsole
-from .modules import Module
+from .modules import Module, busy
+from .people import register_people
+from .pin import register_pin
 from .qlxd.engine import QLXDEngine
 from .qlxd.module import QLXDModule
 from .record.engine import RecordEngine
@@ -34,6 +36,7 @@ from .record.module import RecordModule
 from .rf.devices import RFDevice, SimTinySA, TinySADevice
 from .rf.engine import RangeHint, RFEngine, fit_span
 from .rf.module import RFModule
+from .sockets import drop_dead_clients
 from .system import register_system
 from .vocal.module import VocalModule
 
@@ -162,14 +165,33 @@ def receiver_range(qlxd: QLXDEngine | None) -> RangeHint | None:
     return lambda: fit_span(r["frequency_mhz"] for r in qlxd.frequencies())
 
 
+def input_label(modules: list[Module]) -> Callable[[int], str]:
+    """Integration: what the audio page calls an input, for the list of changes."""
+    audio = next((m.engine for m in modules if isinstance(m, AudioModule)), None)
+    return lambda index: (audio.inputs if audio is not None else [])[index].name
+
+
+def ringing_out(modules: list[Module]) -> bool:
+    """Integration: a ring-out is moving faders. Mute & cancel then works without the PIN."""
+    return any(m.ringout is not None and m.ringout.running for m in modules if isinstance(m, VocalModule))
+
+
+def running_now(modules: list[Module]) -> list[str]:
+    """What a restart would cut short: each module's ``busy()``, and a ring-out."""
+    return [*busy(modules), *(["Ring-out"] if ringing_out(modules) else [])]
+
+
 def create_app(cfg: Config, modules: list[Module], start: bool = True, config_path: str | Path | None = None) -> Flask:
     """``config_path`` is the file the /config page edits (None: editing disabled)."""
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
     sock = Sock(app)
+    drop_dead_clients(app)
 
     for m in modules:
         m.register(app, sock)
-    register_system(app, cfg.update, config_path)
+    register_system(app, cfg.update, config_path, busy=lambda: running_now(modules))
+    pin_state = register_pin(app, cfg.server.pin_file, lambda: ringing_out(modules))
+    register_people(app, input_label(modules), pin_state)
 
     @app.get("/")
     def index():

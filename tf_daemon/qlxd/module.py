@@ -5,7 +5,9 @@ Routes:
   GET  /api/qlxd/status         counters
   GET  /api/qlxd/state          full state snapshot (same as a /ws/qlxd message)
   GET  /api/qlxd/interfaces     network interfaces to choose from
-  POST /api/qlxd/settings       {"interface": "<name>" | "", "hosts": ["ip[:port]", ...]}; persisted
+  POST /api/qlxd/settings       {"interface": "<name>" | "", "hosts": ["ip[:port]", ...]}; persisted.
+                                With "base" (the hosts the person started from) only what they
+                                added and removed is changed; without it "hosts" is the whole list
   POST /api/qlxd/rescan         forget found receivers and rediscover
   GET  /api/qlxd/frequencies    known receivers (key = MAC, name, device_id, frequency_mhz,
                                 online), for other pages (the /rf graph); includes offline ones

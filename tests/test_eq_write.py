@@ -4,7 +4,6 @@ Everything here runs against the fake console (tests/tfeditor_fakes.py); nothing
 in the test suite talks to a real TF5.
 """
 
-import socket
 import time
 
 import pytest
@@ -295,14 +294,9 @@ def test_plan_leaves_a_filter_band_alone():
 # ====================================================================== vocal assist: module and routes
 
 
-def _closed_port():
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        return s.getsockname()[1]
-
-
-def _vocal_app(fake, eq_write=True):
+def _vocal_app(fake, closed_port, eq_write=True):
     cfg = make_config(
-        tf5={"host": "127.0.0.1", "port": _closed_port(), "eq": True, "eq_port": fake.port, "eq_write": eq_write},
+        tf5={"host": "127.0.0.1", "port": closed_port, "eq": True, "eq_port": fake.port, "eq_write": eq_write},
         vocal={"enabled": True},
     )
     modules = build_modules(cfg)
@@ -316,8 +310,8 @@ def _vocal_app(fake, eq_write=True):
     return app, vm, tf5
 
 
-def test_apply_and_undo_only_on_confirmed_requests(console):
-    app, vm, tf5 = _vocal_app(console)
+def test_apply_and_undo_only_on_confirmed_requests(console, closed_port):
+    app, vm, tf5 = _vocal_app(console, closed_port)
     try:
         c = app.test_client()
         before = tf5.eq_raw(3, ["PEQ/Bank/BandL/Gain", "PEQ/Bank/BandL/Frequency", "PEQ/Bank/HPF/Frequency"])
@@ -347,8 +341,8 @@ def test_apply_and_undo_only_on_confirmed_requests(console):
         app.extensions["tf_stop"]()
 
 
-def test_no_writes_when_eq_write_is_off(console):
-    app, vm, _ = _vocal_app(console, eq_write=False)
+def test_no_writes_when_eq_write_is_off(console, closed_port):
+    app, vm, _ = _vocal_app(console, closed_port, eq_write=False)
     try:
         c = app.test_client()
         st = c.get("/api/vocal/status").get_json()
@@ -360,9 +354,9 @@ def test_no_writes_when_eq_write_is_off(console):
         app.extensions["tf_stop"]()
 
 
-def test_not_applied_with_one_knob_on_or_to_a_bus():
+def test_not_applied_with_one_knob_on_or_to_a_bus(closed_port):
     fake = SimEditor({**default_mixing_values(), "InputChannel:3/PEQ/Bank/OneKnob/On": 1})
-    app, vm, _ = _vocal_app(fake)
+    app, vm, _ = _vocal_app(fake, closed_port)
     try:
         assert "1-knob" in vm.desk.apply_blocker(3)
         s = _Session(48000, 20.0)

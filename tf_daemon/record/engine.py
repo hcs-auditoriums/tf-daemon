@@ -29,14 +29,10 @@ import numpy as np
 from ..audio.ringbuffer import RingBuffer
 from ..config import Channel, RecordingConfig
 from ..hub import FrameHub
-from .takes import SILENCE_DB, Take, TakeStore, peaks_dbfs
+from .takes import SILENCE_DB, RecordError, Take, TakeStore, peaks_dbfs
 from .wav import MAX_FRAMES, SAMPLE_BYTES
 
 log = logging.getLogger(__name__)
-
-
-class RecordError(RuntimeError):
-    """A request that can't be done now; the message is for the person who asked."""
 
 
 class InputFeed(Protocol):
@@ -127,11 +123,14 @@ class RecordEngine:
         log.info("Recording %d track(s) to %s", len(chosen), folder)
         return take.info
 
-    def finish_take(self, timeout: float = 15.0) -> None:
-        """Stop recording; returns once the files are closed."""
+    def finish_take(self, take_id: str | None = None, timeout: float = 15.0) -> None:
+        """Stop recording; returns once the files are closed. ``take_id``: only if that is the
+        take being recorded (someone may have stopped it and started another since)."""
         with self._lock:
             if self._take is None:
                 raise RecordError("not recording")
+            if take_id is not None and take_id != self._take.folder.name:
+                raise RecordError("that take has already ended; the one recording now is another")
             if self._to is None:
                 self._to = self._ring.written
         if not self._idle.wait(timeout):

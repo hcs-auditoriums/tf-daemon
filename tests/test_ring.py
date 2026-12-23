@@ -3,6 +3,8 @@
 Signals are synthesized at 48 kHz and fed hop by hop, as the engine does.
 """
 
+import functools
+
 import numpy as np
 import pytest
 from helpers import make_config, wait_until
@@ -36,8 +38,13 @@ def speech(seconds, tone_db=-200.0, tone_hz=2500.0, seed=3):
     return np.concatenate(out).astype(np.float64)
 
 
+@functools.cache
+def pink(seed):
+    return make_pink_noise(1 << 20, np.random.default_rng(seed))
+
+
 def noise(seconds, db, seed=1):
-    return make_pink_noise(1 << 20, np.random.default_rng(seed))[: int(seconds * FS)] * 10 ** (db / 20) / np.sqrt(2)
+    return pink(seed)[: int(seconds * FS)] * 10 ** (db / 20) / np.sqrt(2)
 
 
 def tone(seconds, f, db):
@@ -102,6 +109,30 @@ def test_runaway_feedback_is_growing():
     assert found_near(first, 1730, 2.0, kinds=("growing",))
 
 
+def growing_at(x, hop, settings=RingSettings()):
+    """When (s) 2.5 kHz was first called growing, or None. ``hop(i)``: hops until the next look
+    (more than 1: hops the engine skipped)."""
+    det, end, i = RingDetector(FS, HOP, settings), settings.n_fft, 0
+    while end <= len(x):
+        rings = det.process(x[end - settings.n_fft : end], end / FS)
+        if any(r["kind"] == "growing" and abs(r["freq"] - 2500) < 30 for r in rings):
+            return end / FS
+        end += HOP * hop(i)
+        i += 1
+    return None
+
+
+GAPS = {"every hop": lambda i: 1, "gaps": lambda i: 5 if i % 5 == 4 else 1, "irregular": lambda i: 1 + i * i % 3}
+
+
+@pytest.mark.parametrize("gaps", GAPS)
+def test_growth_is_seen_through_skipped_hops(gaps):
+    """A steady ring that takes off at 3 s, 12 dB/s: called growing within a second (two with hops missing)."""
+    x = noise(6, -60) + tone(6, 2500, lambda t: np.minimum(-45 + 12 * np.maximum(t - 3, 0), -6))
+    at = growing_at(x, GAPS[gaps])
+    assert at is not None and 3 < at <= (4.0 if gaps == "every hop" else 5.0)
+
+
 def test_ring_left_behind_after_each_phrase():
     """Bursts of programme excite a resonance that decays at 20 dB/s; the room dies at 120 dB/s."""
     t = np.arange(int(6 * FS)) / FS
@@ -125,11 +156,22 @@ def test_speech_through_a_loop_just_below_feedback():
 # ---------------------------------------------------------------- must not detect
 
 
+@pytest.mark.parametrize("gaps", GAPS)
+@pytest.mark.parametrize("step_db", [6, 11, 15, 200], ids=["6 dB", "11 dB", "15 dB", "starts"])
+def test_a_ring_that_steps_up_is_not_growing(step_db, gaps):
+    """A channel unmuted, an EQ band pushed, a tone switched on: louder at once, then steady.
+    (It was called growing, which the pages show as FEEDBACK for as long as the ring lasts.)"""
+    for at in (3.0, 3.02):  # the step at different places in the FFT frame
+        x = noise(6, -50) + tone(6, 2500, lambda t, at=at: np.where(t < at, -35 - step_db, -35))
+        assert growing_at(x, GAPS[gaps]) is None
+
+
 @pytest.mark.parametrize("seed", [3, 11])
 def test_speech_alone(seed):
     assert detect(speech(12, seed=seed)) == {}
 
 
+@pytest.mark.slow
 def test_reverberant_speech():
     assert detect(reverb(speech(12))) == {}
 
@@ -200,6 +242,22 @@ def test_ringlog_counts_comebacks_and_ignores():
     assert not log.snapshot()["events"][0]["active"]
 
 
+def test_ringlog_restores_only_the_frequency_asked_for():
+    log = RingLog()
+    ring = [{"freq": 2500.0, "level": -30.0, "prominence": 20.0, "kind": "sustained"}]
+    log.ignore(2500.0)
+    log.ignore(2537.6)  # just outside the first one's tolerance, but 2500 is inside its own
+    log.ignore(800.0)
+    version = log.version
+    log.unignore(2500.0)
+    assert log.snapshot()["ignored"] == [2537.6, 800.0] and log.version > version  # pages are told
+    log.unignore(5000.0)  # not ignored: nothing to restore
+    assert log.snapshot()["ignored"] == [2537.6, 800.0]
+    log.unignore(2537.6)
+    log.update(0, "Main L", ring, 100.0)  # still sounding: back at the next report
+    assert [e["active"] for e in log.snapshot()["events"]] == [True]
+
+
 def test_geq_band():
     assert (geq_band(2480), geq_band(1100), geq_band(90)) == (2500, 1000, 100)
 
@@ -233,7 +291,14 @@ def test_engine_detects_the_synth_ring_and_routes_work():
         assert client.post("/api/audio/rings/ignore", json={"freq": "x"}).status_code == 400
         assert client.post("/api/audio/rings/ignore", json={"freq": 2500}).get_json()["ok"]
         assert client.get("/api/audio/rings").get_json()["ignored"] == [2500.0]
+        assert client.post("/api/audio/rings/ignore", json={"freq": 900}).get_json()["ok"]
+        assert client.post("/api/audio/rings/unignore", json={"freq": "x"}).status_code == 400  # not "all"
+        assert client.get("/api/audio/rings").get_json()["ignored"] == [2500.0, 900.0]
+        assert client.post("/api/audio/rings/unignore", json={"freq": 2500}).get_json()["ok"]
+        assert client.get("/api/audio/rings").get_json()["ignored"] == [900.0]
+        wait_until(lambda: any(e["active"] and abs(e["freq"] - 2500) < 10 for e in rings()), timeout=8)  # back
         assert client.post("/api/audio/rings/unignore", json={}).get_json()["ok"]
+        assert client.get("/api/audio/rings").get_json()["ignored"] == []
         assert client.post("/api/audio/rings/clear").get_json()["ok"]
     finally:
         app.extensions["tf_stop"]()

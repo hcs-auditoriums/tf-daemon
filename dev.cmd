@@ -6,7 +6,7 @@ rem   dev logs             follow the server log
 rem   dev lint             ruff + mypy (what CI runs besides the tests)
 rem   dev fix              fix what ruff can, and format the code
 rem   dev check [ARGS]     fix + format + mypy + tests, quiet: only problems print
-rem   dev quick [ARGS]     the same without the slow tests (~5 s)
+rem   dev quick [ARGS]     the same without the slow tests (~12 s)
 rem   dev up ^| down        start (rebuilding if needed) / stop
 rem   dev open [PAGE]      open the running app in the browser (dev open rf)
 rem   dev help             list these commands
@@ -77,7 +77,7 @@ echo   dev logs             follow the server log (Ctrl+C to stop following)
 echo   dev lint             ruff (style, bugs, formatting) and mypy (types), as CI runs them
 echo   dev fix              fix what ruff can (imports, unused names ...) and format the code
 echo   dev check [ARGS]     fix, format, type-check and run the tests; quiet, only problems print
-echo   dev quick [ARGS]     the same, without the slow tests (~5 s): the inner loop
+echo   dev quick [ARGS]     the same, without the slow tests (~12 s): the inner loop
 echo   dev open [PAGE]      open the running app in the browser
 echo                        PAGE: rf ^| qlxd ^| config (default: the audio page)
 echo   dev up               start, rebuilding the image if pyproject.toml changed

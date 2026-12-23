@@ -5,6 +5,7 @@ import { onConsoleChanges, onConsoleSnapshot } from "./console.js";
 import { buildChannelPicker, markSelected, selectInput } from "./controls.js";
 import { onConsoleEq } from "./eq.js";
 import { autoRange } from "./range.js";
+import { deskArrived, deskLost, eqArrived, heard, linkFresh, linkOpened } from "./live.js";
 import { onRings } from "./rings.js";
 import { connectWs } from "../common.js";
 import { $, state } from "./shared.js";
@@ -15,26 +16,39 @@ let sock = null;
 export function connect() {
   sock = connectWs("/ws/audio", {
     binaryType: "arraybuffer",
-    onOpen: () => setConn(true),
+    onOpen: () => { linkOpened(); setConn(true); },
     onClose: () => setConn(false),
     onMessage: (data, ws) => {
+      if (!heard()) { reconnect(); return; }
       if (typeof data !== "string") { onFrame(data); return; }
       const msg = JSON.parse(data);
       if (msg.type === "rings") onRings(msg);
-      else if (msg.type === "tf5") onConsoleSnapshot(msg);
+      else if (msg.type === "tf5") { onConsoleSnapshot(msg); deskArrived(); }
       else if (msg.type === "tf5-changes") onConsoleChanges(msg);
-      else if (msg.type === "tf5-eq") onConsoleEq(msg);
+      else if (msg.type === "tf5-eq") { onConsoleEq(msg); if (msg.index === state.input) eqArrived(); }
       else onMeta(msg, ws);
     },
   });
 }
+
+// A silent connection (live.js): a new one now; closing a dead one could take a minute to finish.
+function reconnect() {
+  const old = sock.ws;
+  old.onopen = old.onclose = old.onerror = old.onmessage = null;
+  old.close();
+  setConn(false);
+  connect();
+}
+const checkLink = () => { if (sock?.isOpen() && !linkFresh()) reconnect(); };
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkLink(); });
 
 export function send(obj) { sock?.send(obj); }
 
 function setConn(ok) {
   const el = $("conn");
   el.classList.toggle("ok", ok);
-  el.textContent = ok ? "live" : "disconnected";
+  el.textContent = ok ? "live" : "Reconnecting…";
+  if (!ok) deskLost();
 }
 
 function onMeta(meta, ws) {
@@ -96,6 +110,7 @@ function onFrame(buf) {
 
 setInterval(() => {
   state.fps = state.frames; state.frames = 0;
+  checkLink();
   if (sock?.isOpen()) {
     // Connected to the server but no frames: the audio device is unplugged or silent.
     $("conn").textContent = state.fps ? `live · ${state.fps} fps` : "no audio (device disconnected?)";

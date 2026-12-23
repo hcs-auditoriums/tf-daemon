@@ -107,16 +107,22 @@ GEQ_BANDS = [
 # sensitivity -> (min prominence dB, sustain seconds)
 SENSITIVITY = {"low": (14.0, 1.2), "normal": (10.0, 0.8), "high": (7.0, 0.5)}
 
+# "growing" needs this much rise besides its steepest FFT-frame-long stretch (_climbing).
+MIN_CLIMB_DB = 1.5
+CLIMB_SHARE = 0.2  # ... and this share of the whole rise
+
 KIND_RANK = {"tail": 1, "sustained": 2, "growing": 3}
 
 
 def narrowband_levels(frames: np.ndarray, freqs: list[float], samplerate: int, window: np.ndarray) -> np.ndarray:
     """Level (dBFS, sine-peak) of each row of ``frames`` at each frequency: (rows, len(freqs))."""
-    n = frames.shape[1]
-    t = np.arange(n) / samplerate
-    basis = window[None, :] * np.exp(-2j * np.pi * np.asarray(freqs, dtype=np.float64)[:, None] * t[None, :])
-    amp = 2.0 * np.abs(frames.astype(np.float64) @ basis.T) / float(np.sum(window))
-    return amp_db(amp)
+    t = np.arange(frames.shape[1]) / samplerate
+    phase = 2 * np.pi * t[:, None] * np.asarray(freqs, dtype=np.float64)[None, :]
+    # cos and sin apart, in the samples' own float32: a complex basis makes numpy copy every
+    # input's samples to complex128 first, twice the time.
+    basis = (window[:, None] * np.hstack((np.cos(phase), np.sin(phase)))).astype(np.float32)
+    re, im = np.hsplit(frames.astype(np.float32, copy=False) @ basis, 2)
+    return amp_db(2.0 * np.hypot(re, im).astype(np.float64) / float(np.sum(window)))
 
 
 def geq_band(freq: float) -> float:
@@ -207,7 +213,9 @@ class RingDetector:
         self.freqs = np.arange(n // 2 + 1) * self.df
         self.k0 = max(4, int(math.ceil(settings.fmin / self.df)))
         self.k1 = min(n // 2 - 4, int(settings.fmax / self.df))
-        self._alpha = math.exp(-hop / (samplerate * settings.avg_tau_s))
+        self._hop_s = hop / samplerate
+        self._frame_s = n / samplerate  # how long a sudden step takes to pass through one FFT frame
+        self._last: float | None = None  # stream time of the previous hop
         self._p_avg: np.ndarray | None = None
 
         # Background: mean power in 1/24-octave bands, median across +-3 bands
@@ -240,8 +248,12 @@ class RingDetector:
         if self._p_avg is None:
             self._p_avg = p.copy()
         else:
-            self._p_avg *= self._alpha
-            self._p_avg += (1.0 - self._alpha) * p
+            # By the time that passed, not the calls: hops may have been skipped (engine.py).
+            dt = self._hop_s if self._last is None else max(now - self._last, 0.0)
+            alpha = math.exp(-dt / self.s.avg_tau_s)
+            self._p_avg *= alpha
+            self._p_avg += (1.0 - alpha) * p
+        self._last = now
 
         fast_peaks = self._peaks(p)
         # Programme level: median of the band levels, so a ring (one narrow
@@ -327,6 +339,20 @@ class RingDetector:
         fs = [h[3] for h in hist]
         return max(fs) - min(fs) <= max(1.0 * self.df, 0.003 * float(np.mean(fs)))
 
+    def _climbing(self, ts: np.ndarray, lv: np.ndarray) -> bool:
+        """Still rising after longer than one FFT frame, so a climb and not a step. A level that
+        jumps (a channel unmuted, an EQ band or a fader pushed, a tone that starts) shows as a
+        ramp of at most one frame and then stays; feedback keeps climbing. So: the rise over the
+        window that is left once its steepest frame-long stretch is taken out."""
+        i, j = np.triu_indices(len(ts), 1)
+        # Hops i..j may hold one step if the hops strictly between them span no more than a
+        # frame does at the regular rate. Counted that way, a gap (skipped hops) at either end
+        # belongs to the stretch: what happened in it wasn't seen, so it's no proof of a climb.
+        near = ts[j - 1] - ts[i + 1] <= self._frame_s - 2 * self._hop_s + 1e-9
+        rise = lv[j] - lv[i]
+        total = float(lv[-1] - lv[0])
+        return total - float(np.max(rise[near])) >= max(MIN_CLIMB_DB, CLIMB_SHARE * total)
+
     def _classify(self, now: float) -> list[dict[str, Any]]:
         s = self.s
         found: list[tuple[_Track, str]] = []
@@ -369,8 +395,9 @@ class RingDetector:
                     slope, icpt = np.polyfit(ts, lv, 1)
                     resid = float(np.std(lv - (slope * ts + icpt)))
                     half = ts >= ts[-1] - 0.5
-                    late = float(np.polyfit(ts[half], lv[half], 1)[0])
-                    if slope >= s.growth_db_s and late >= s.growth_db_s and resid <= 3.0:
+                    late = float(np.polyfit(ts[half], lv[half], 1)[0]) if np.sum(half) >= 3 else -math.inf
+                    rising = slope >= s.growth_db_s and late >= s.growth_db_s
+                    if rising and resid <= 3.0 and self._climbing(ts, lv):
                         kind = "growing"
             if kind is None and age >= 0.25 and bb and self._stable(t.window(now, 0.25)):
                 recent = t.window(now, 0.6)

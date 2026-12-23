@@ -9,6 +9,8 @@ nothing about module internals.
 from __future__ import annotations
 
 import contextlib
+import logging
+from collections.abc import Iterable
 from typing import Any, Protocol
 
 from flask import Blueprint, Flask, jsonify
@@ -16,8 +18,13 @@ from flask_sock import ConnectionClosed, Sock
 
 from .hub import FrameHub
 
+log = logging.getLogger(__name__)
+
 
 class Module(Protocol):
+    """A module may also have ``busy() -> str | None``: what it is doing that a restart would
+    cut short ("Recording 12:03"), shown to whoever asks for one (see ``busy``)."""
+
     name: str
 
     def register(self, app: Flask, sock: Sock) -> None:
@@ -28,6 +35,23 @@ class Module(Protocol):
     def stop(self) -> None: ...
 
     def status(self) -> dict[str, Any]: ...
+
+
+def busy(modules: Iterable[Module]) -> list[str]:
+    """What the modules are doing that a restart would cut short."""
+    out = []
+    for m in modules:
+        ask = getattr(m, "busy", None)
+        if ask is None:
+            continue
+        try:
+            what = ask()
+        except Exception:
+            log.exception("Could not ask %s whether it is busy", m.name)
+            what = f"{m.name} (state unknown)"
+        if what:
+            out.append(what)
+    return out
 
 
 class Engine(Protocol):

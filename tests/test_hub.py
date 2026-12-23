@@ -1,8 +1,8 @@
 """FrameHub: the latest-value broadcast behind every WebSocket."""
 
 import threading
-import time
 
+import pytest
 from helpers import wait_until
 
 from tf_daemon.hub import FrameHub
@@ -35,12 +35,12 @@ def test_stream_stops_when_the_client_goes_away():
     hub = FrameHub()
     hub.publish("x")
 
+    sent = []
+
     def send(payload):
+        sent.append(payload)
         raise ConnectionError("closed")
 
-    start = time.monotonic()
-    try:
+    with pytest.raises(ConnectionError):
         hub.stream(send)
-    except ConnectionError:
-        pass
-    assert time.monotonic() - start < 1
+    assert sent == ["x"]  # stopped at the first failure

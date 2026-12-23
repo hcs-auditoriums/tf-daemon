@@ -6,13 +6,13 @@ Routes:
   POST /api/audio/reset-peak   {"channel": <input index>} or {} for all
   GET  /api/audio/rings        ring events (see dsp/ring.py RingLog.snapshot)
   POST /api/audio/rings/clear  forget past (not live) ring events
-  POST /api/audio/rings/ignore {"freq": hz}: stop reporting rings near hz
+  POST /api/audio/rings/ignore {"freq": hz}: stop reporting rings near hz, for everyone
   POST /api/audio/rings/unignore {"freq": hz} or {} for all
   WS   /ws/audio               JSON "meta" text message, then binary frames
                                (see engine.py). Client may send
                                {"cmd": "view", "channel": <input index>} to have
-                               that input analyzed while it stays connected, and
-                               {"cmd": "reset_peak", "channel": <input index|null>}.
+                               that input analyzed while it stays connected. Nothing
+                               else: a change is a request (activity.py notes it).
                                Ring events arrive as {"type": "rings", ...} text
                                messages whenever they change. With a TF5, the
                                desk's state arrives as {"type": "tf5"} (on connect),
@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeGuard
 
 from flask import Blueprint, Flask, jsonify, request
 from flask_sock import ConnectionClosed, Sock
@@ -100,15 +100,17 @@ class AudioModule:
         @bp.post("/rings/ignore")
         def rings_ignore():
             freq = (request.get_json(silent=True) or {}).get("freq")
-            if not isinstance(freq, (int, float)) or not 20 <= freq <= 20000:
+            if not _is_freq(freq):
                 return jsonify({"error": 'body must be {"freq": <Hz>}'}), 400
             engine.rings.ignore(float(freq))
             return jsonify({"ok": True})
 
         @bp.post("/rings/unignore")
         def rings_unignore():
-            freq = (request.get_json(silent=True) or {}).get("freq")
-            engine.rings.unignore(float(freq) if isinstance(freq, (int, float)) else None)
+            body = request.get_json(silent=True) or {}
+            if "freq" in body and not _is_freq(body["freq"]):  # never "all" by mistake
+                return jsonify({"error": 'body must be {"freq": <Hz>}, or {} for all'}), 400
+            engine.rings.unignore(float(body["freq"]) if "freq" in body else None)
             return jsonify({"ok": True})
 
         app.register_blueprint(bp)
@@ -165,6 +167,10 @@ def _send_console(ws, console: ConsoleFeed, tf5_seq: int, view: list[int], eq_se
     return tf5_seq, eq_sent
 
 
+def _is_freq(value: Any) -> TypeGuard[float]:
+    return isinstance(value, (int, float)) and 20 <= value <= 20000
+
+
 def _channel_arg(value: Any) -> int | None:
     if value is None:
         return None
@@ -182,9 +188,7 @@ def _handle_client_messages(ws, engine: AudioEngine, view: list[int]) -> None:
         try:
             data = json.loads(msg)
             cmd = data.get("cmd")
-            if cmd == "reset_peak":
-                engine.reset_peak(_channel_arg(data.get("channel")))
-            elif cmd == "view":
+            if cmd == "view":
                 index = _channel_arg(data.get("channel"))
                 if index is None:
                     raise ValueError("view needs a channel")

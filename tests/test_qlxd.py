@@ -2,7 +2,7 @@ import json
 from dataclasses import replace
 
 import pytest
-from helpers import make_config, wait_until
+from helpers import at_once, make_config, wait_until
 
 from tf_daemon.app import build_modules, create_app
 from tf_daemon.config import ConfigError, load_config
@@ -194,3 +194,29 @@ def test_frequencies_endpoint(cfg):
         assert client.post("/api/qlxd/known/forget", json={}).get_json()["removed"] == 4
     finally:
         app.extensions["tf_stop"]()
+
+
+def test_hosts_edited_by_several_people_keep_each_others_changes(cfg, monkeypatch):
+    eng = QLXDEngine(cfg.qlxd)
+    monkeypatch.setattr(eng, "_apply_network", lambda: None)  # the settings only: nothing to connect to
+    hosts = lambda: eng.settings["hosts"]  # noqa: E731
+    base = ["10.0.0.1", "10.0.0.2"]
+    eng.update_settings({"hosts": base})
+    eng.update_settings({"hosts": "10.0.0.1, 10.0.0.2, 10.0.0.3", "base": base})
+    # A page still showing the old two: it adds one and removes one.
+    saved = eng.update_settings({"hosts": "10.0.0.2:2202\n10.0.0.4", "base": base})
+    assert saved["hosts"] == hosts() == ["10.0.0.2", "10.0.0.3", "10.0.0.4"]
+    assert eng.update_settings({"hosts": base, "base": base})["hosts"] == saved["hosts"]  # Save, nothing edited
+    with pytest.raises(ValueError):
+        eng.update_settings({"hosts": ["not a host!"], "base": base})
+
+    # All at once, each adding one and one changing the interface: everything stays.
+    monkeypatch.setattr(engine_mod, "list_interfaces", lambda: [engine_mod.Interface("eth9", True, [])])
+    base = hosts()
+    adds = [lambda i=i: eng.update_settings({"hosts": [*base, f"10.0.1.{i}"], "base": base}) for i in range(8)]
+    at_once([*adds, lambda: eng.update_settings({"interface": "eth9"})])
+    assert sorted(hosts()) == sorted([*base, *(f"10.0.1.{i}" for i in range(8))])
+    saved = json.loads(open(cfg.qlxd.state_file).read())
+    assert saved["hosts"] == hosts() and saved["interface"] == eng.settings["interface"] == "eth9"
+    # Without a base the list is the whole list, as before.
+    assert eng.update_settings({"hosts": ["10.0.0.9"]})["hosts"] == ["10.0.0.9"]

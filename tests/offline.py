@@ -1,11 +1,17 @@
 """Offline rigs for the vocal tests: the simulated stage run hop by hop, as fast as the
 CPU allows (no real-time pacing), and a desk whose EQ the stage hears."""
 
+import threading
+
 import numpy as np
 
-from tf_daemon.audio.stage import FlatDesk
+from tf_daemon.audio.stage import FlatDesk, StageSettings, StageSource
 from tf_daemon.config import Channel
+from tf_daemon.dsp.eq import eq_curve
 from tf_daemon.dsp.ringlog import RingLog
+from tf_daemon.vocal.auto import AutoEQ
+from tf_daemon.vocal.ringout import RingOut
+from tf_daemon.vocal.session import MicChecks
 
 FS, BLOCK, HOP, FRAME = 48000, 1200, 2400, 32768
 
@@ -18,8 +24,11 @@ class OfflineEngine:
         self.inputs = [Channel(i, f"In {i + 1}") for i in range(source.channels)]
         self.rings = RingLog()
         self.frame_taps = []
-        self.buf = np.zeros((FRAME, source.channels), np.float32)
+        # Column by column: each input contiguous, as it is read (interleaved, every read misses the cache).
+        self._store = np.zeros((4 * FRAME, source.channels), np.float32, order="F")
+        self._end = FRAME  # the newest FRAME samples end here
         self.t = 0.0
+        self._running = threading.Lock()  # a ring-out's thread and the test may both run the stage
 
     def add_tap(self, tap):
         pass
@@ -34,15 +43,24 @@ class OfflineEngine:
         pass
 
     def run(self, seconds):
-        hop = np.zeros((HOP, self.source.channels), np.float32)
         for _ in range(int(seconds * FS / HOP)):
-            for j in range(0, HOP, BLOCK):
-                self.source._fill(hop[j : j + BLOCK])
-            self.buf = np.concatenate((self.buf[HOP:], hop))  # one copy per hop, not per block
-            self.t += HOP / FS
-            frames = {i: self.buf[:, i] for i in self.analyzed}
-            for tap in self.frame_taps:
-                tap(frames, self.t)
+            with self._running:
+                self._hop()
+
+    def _hop(self):
+        if self._end + HOP > len(self._store):  # full: only now move the frame to the start, of a new
+            # store: a tap may still hold the last frames.
+            old, self._store = self._store, np.zeros_like(self._store)
+            self._store[:FRAME] = old[self._end - FRAME : self._end]
+            self._end = FRAME
+        for j in range(self._end, self._end + HOP, BLOCK):
+            self.source._fill(self._store[j : j + BLOCK])
+        self._end += HOP
+        buf = self._store[self._end - FRAME : self._end]
+        self.t += HOP / FS
+        frames = {i: buf[:, i] for i in self.analyzed}
+        for tap in self.frame_taps:
+            tap(frames, self.t)
 
 
 class RawDesk(FlatDesk):
@@ -113,3 +131,90 @@ class RawDesk(FlatDesk):
         for p, v in changes:
             self.raw[p] = v
         return [{"path": p, "value": v, "confirmed": True, "actual": v} for p, v in changes]
+
+
+class FaderDesk(RawDesk):
+    """RawDesk (channel 0's EQ) with its fader, readable over "both protocols" and writable
+    (DeskFaders), and heard by the stage (DeskMix)."""
+
+    fader_writable = True
+
+    def __init__(self, level=-1000, on=1):
+        super().__init__()
+        self.level, self.on = level, on
+        self.fader_writes = []
+
+    def fader_db(self, x):
+        return None if x != 0 or not self.on or self.level <= -32768 else self.level / 100
+
+    def fader(self, usb):
+        return {"level": self.level, "on": self.on, "rcp_level": self.level, "rcp_on": self.on}
+
+    def write_fader(self, usb, level=None, on=None):
+        out = []
+        if on == 0:
+            self.on = 0
+            out.append({"path": "Fader/On", "value": 0, "confirmed": True, "actual": 0})
+        if level is not None:
+            self.level = level
+            out.append({"path": "Fader/Level", "value": level, "confirmed": True, "actual": level})
+        if on is not None and on != 0:
+            self.on = on
+            out.append({"path": "Fader/On", "value": on, "confirmed": True, "actual": on})
+        self.fader_writes.append((level, on))
+        return out
+
+
+PAGE = "page-a"  # the page that starts the ring-outs
+
+
+def ringout_rig(pa_leak_db=-12.0, tone_db=-120.0, tone_hz=2500.0, level=-1000, colour=()):
+    """A ring-out on input 0 of the stage, in stream time: (desk, engine, RingOut). The page
+    PAGE watches it."""
+    desk = FaderDesk(level=level)
+    st = StageSettings(
+        talkers=[0],
+        mains=(32, 33),
+        house_mic=None,
+        pa_leak_db=pa_leak_db,
+        turn_s=(600.0, 600.0),
+        tone_db=tone_db,
+        tone_hz=tone_hz,
+        tone_fed=False,  # a steady tone on stage (an instrument): the fader doesn't change it
+        speech_db=-30.0,
+        colours=[list(colour)],
+    )
+    eng = OfflineEngine(StageSource(34, BLOCK, st, desk), analyzed=[0, 32, 33])
+    checks = MicChecks(
+        eng,
+        FS,
+        inputs=None,
+        target_s=20.0,
+        max_cut_db=6.0,
+        max_boost_db=3.0,
+        mains=(32, 33),
+        eq_curve=lambda i, f: eq_curve(desk._eq(), f),
+    )
+    auto = AutoEQ(checks, desk, max_cut_db=6.0, max_boost_db=3.0)
+    r = None
+
+    def sleep(seconds):  # the loop's waits move the stage on by as much stream time
+        second = int(eng.t)
+        eng.run(max(seconds, 0.05))
+        r.touch(PAGE)
+        if int(eng.t) != second:
+            auto.tick(eng.t)  # auto EQ's loop, on the same clock
+
+    r = RingOut(
+        eng,
+        checks,
+        desk,
+        auto,
+        mains=(32, 33),
+        ceiling_db=10.0,
+        margin_db=6.0,
+        samplerate=FS,
+        clock=lambda: eng.t,
+        sleep=sleep,
+    )
+    return desk, eng, r

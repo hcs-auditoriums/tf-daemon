@@ -9,6 +9,11 @@ Everything lives in `config.toml`; any missing key falls back to the defaults in
   `--rf-source`, ..., `--demo`) and the `TF_DAEMON_*_SOURCE` variables override
   them. `enabled = false` under `[rf]` / `[qlxd]` (from earlier versions) still
   means `off`. Unknown keys are logged at startup and ignored.
+- `server.pin_file` (default `pin.json` in the working directory): where the optional **PIN
+  for changes** is kept, as a salted hash readable only by the service's user. There is no
+  PIN until someone sets one from the connected panel (see [Features](features.md)); it never
+  appears in config.toml. Forgotten it? Delete the file on the server and restart. `""`: no
+  PIN can be set.
 - `audio.device`: case-insensitive substring of the capture device name (default `"TF"`).
   `audio.channels` (34) channels are opened (a device with fewer is zero-padded),
   and every one can be picked in the browser: the channel bar under the header shows

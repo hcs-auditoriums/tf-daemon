@@ -12,6 +12,10 @@ Two kinds of session per input:
 Rings count towards a suggestion (as narrow cuts) when they're on this input, or
 when this input is the strongest source of a ring on the mains.
 
+Several people may use this at once, one session per input: a page's request to start or
+clear is refused (``Taken``) while another page's session, or its suggestion, is there,
+unless the person said to replace it.
+
 Each session has a mic type and an EQ style (targets.py) that shape what the
 suggestion aims at, and may have reserved bands (ring-out notches, ringout.py)
 that the suggestion leaves alone.
@@ -64,6 +68,10 @@ EQ_CHECK_HOPS = 20  # look at the channel EQ on the desk about once a second
 IDLE_AFTER_S = 0.75  # a mic counts as idle (for the feedback leak) this long after its last speech
 
 
+class Taken(ValueError):
+    """Another page's session (or its suggestion) is on this input."""
+
+
 class _Session:
     def __init__(
         self,
@@ -74,8 +82,10 @@ class _Session:
         mic: str = "generic",
         style: str = "speech",
         reserved: list[dict[str, Any]] | None = None,
+        page: str | None = None,
     ) -> None:
         self.live = live
+        self.page = page  # the page that started it
         self.mic, self.style = mic, style
         self.reserved: list[dict[str, Any]] = list(reserved or [])  # bands to leave alone (ring-out notches)
         self.hpf_floor = 0.0  # Hz: the suggested high-pass never goes below this (a ring-out's)
@@ -182,16 +192,21 @@ class MicChecks:
         mic: str | None = None,
         style: str | None = None,
         reserved: list[dict[str, Any]] | None = None,
+        page: str | None = None,
+        replace: bool = True,
     ) -> None:
         """Start (or restart) a session. ``mic`` / ``style``: keys of targets.MIC_TYPES /
-        EQ_STYLES (default: the config's); ``reserved``: bands the suggestion must leave alone."""
+        EQ_STYLES (default: the config's); ``reserved``: bands the suggestion must leave alone.
+        ``page``: who asks; without ``replace`` it raises Taken instead of replacing another's."""
         if not self.allowed(index):
             raise ValueError(f"input {index + 1} isn't listed in vocal.inputs")
         house = self.house_mic if self.house_mic is not None and self.house_mic != index else None
         held = [index, *(self.mains if live else ()), *([house] if house is not None else [])]
-        for i in held:
-            self.engine.acquire(i)  # keep them analyzed even if the page looks elsewhere
         with self._lock:
+            if not replace:
+                self._check_taken_locked(index, page)
+            for i in held:
+                self.engine.acquire(i)  # keep them analyzed even if the page looks elsewhere
             self._release_locked(index)
             self._sessions[index] = _Session(
                 self._fs,
@@ -201,6 +216,7 @@ class MicChecks:
                 mic=mic or self.default_mic,
                 style=style or self.default_style,
                 reserved=reserved,
+                page=page,
             )
             self._held[index] = held
         log.info(
@@ -218,10 +234,34 @@ class MicChecks:
                 return
         self._finish(index, s)
 
-    def clear(self, index: int) -> None:
+    def clear(self, index: int, *, page: str | None = None, replace: bool = True) -> None:
+        """Forget the session. ``page`` / ``replace``: as for start()."""
         with self._lock:
+            if not replace:
+                self._check_taken_locked(index, page)
             self._sessions.pop(index, None)
             self._release_locked(index)
+
+    def check_taken(self, index: int, page: str | None) -> None:
+        """Raises Taken when another page's session or suggestion is on ``index``."""
+        with self._lock:
+            self._check_taken_locked(index, page)
+
+    def adopt(self, index: int, page: str | None) -> None:
+        """A session on ``index`` that no page started (auto EQ did) becomes ``page``'s."""
+        with self._lock:
+            s = self._sessions.get(index)
+            if s is not None and s.page is None:
+                s.page = page
+
+    def _check_taken_locked(self, index: int, page: str | None) -> None:
+        s = self._sessions.get(index)
+        if s is None or (page is not None and page == s.page):
+            return
+        if s.running:
+            raise Taken(f"Someone else is listening on {self.engine.inputs[index].name}.")
+        if (s.result or {}).get("ok"):
+            raise Taken(f"Someone else's suggestion is on {self.engine.inputs[index].name}.")
 
     def close(self) -> None:
         with self._lock:

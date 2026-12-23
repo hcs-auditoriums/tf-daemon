@@ -1,12 +1,13 @@
 import struct
+import threading
 import time
 import wave
 
 import numpy as np
 import pytest
-from helpers import make_config
+from helpers import make_config, wait_until
 
-from tf_daemon.app import build_modules, create_app
+from tf_daemon.app import build_modules, build_source, create_app
 from tf_daemon.audio.engine import MAGIC
 from tf_daemon.audio.ringbuffer import RingBuffer
 from tf_daemon.audio.sources import SourceError, SynthSource, WavSource
@@ -60,6 +61,7 @@ def _run_synth(tone_db, seconds=6):
     return an
 
 
+@pytest.mark.slow
 def test_synth_tone_is_at_expected_level():
     with_tone, without = _run_synth(-15), _run_synth(-200)  # same seed -> same voice/noise
     i = int(np.argmin(np.abs(with_tone.bins.centers - 2500)))
@@ -155,9 +157,8 @@ def test_unlisted_inputs_are_analyzed_only_while_viewed():
 
         engine.acquire(3)
         engine.acquire(3)  # two viewers
-        seq, payload = _next_frame(engine, seq)
-        seq, payload = _next_frame(engine, seq)
-        assert _records(payload, nb) == [1, 3]
+        while _records(payload, nb) != [1, 3]:  # a hop already under way may still be without it
+            seq, payload = _next_frame(engine, seq)
         k = _records(payload, nb).index(3)
         avg = np.frombuffer(payload, "<i2", count=nb, offset=12 + k * (4 + 6 * nb) + 4) / 100
         assert avg.max() > -60  # real signal, not the floor
@@ -183,3 +184,68 @@ def test_engine_rejects_missing_channel():
     src.channels = 1
     with pytest.raises(SourceError, match="3 \\(B\\)"):
         AudioEngine(cfg, src)
+
+
+def test_hops_analyzed_late_are_the_same_hops():
+    """The analysis thread held up (a busy CPU): the hops it missed are analyzed as of their own
+    time, one hop apart, not the newest samples several times over."""
+    from tf_daemon.audio.engine import AudioEngine
+
+    class ByHand(SynthSource):  # the test feeds it: each sample is its own number, so a frame says when it is from
+        def start(self, sink):
+            self.sink = sink
+
+        def stop(self):
+            pass
+
+    cfg = make_config(channels=[{"index": 0}])
+    src = ByHand(channels=1, active=[0], blocksize=1200, speech_db=-20, noise_db=-50, tone_hz=2500, tone_db=-15)
+    engine = AudioEngine(cfg, src)
+    seen, go_on = [], threading.Event()
+
+    def tap(index, samples, stream_t):
+        seen.append((round(stream_t * 48000), int(samples[-1]) + 1))
+        go_on.wait(5)  # held up here at the first hop
+
+    engine.add_tap(tap)
+    engine.start()
+    try:
+        n, hop = engine.n_fft, engine.hop
+        src.sink(np.arange(n, dtype=np.float32)[:, None])
+        wait_until(lambda: seen)
+        for k in range(8):  # 0.4 s goes by
+            src.sink(np.arange(n + k * hop, n + (k + 1) * hop, dtype=np.float32)[:, None])
+        go_on.set()
+        wait_until(lambda: len(seen) == 9)
+        assert seen == [(n + k * hop, n + k * hop) for k in range(9)]
+        assert engine.status()["skipped_hops"] == 0
+    finally:
+        go_on.set()
+        engine.stop()
+
+
+def test_a_simulated_source_waits_for_the_analysis():
+    """However busy the CPU, no simulated hop is skipped: the source stops while the analysis is held up."""
+    from tf_daemon.audio.engine import AudioEngine
+
+    engine = AudioEngine(cfg := make_config(channels=[{"index": 0}]), build_source(cfg))
+    held, go_on = threading.Event(), threading.Event()
+
+    def tap(index, samples, stream_t):
+        if not held.is_set():
+            held.set()
+            go_on.wait(5)
+
+    engine.add_tap(tap)
+    engine.start()
+    try:
+        wait_until(held.is_set)
+        wait_until(engine.source.behind)
+        written = engine.ring.written
+        assert written <= engine.n_fft + engine.n_fft // 2 + 2 * cfg.audio.blocksize
+        go_on.set()
+        wait_until(lambda: engine.ring.written > written + engine.n_fft)  # and carries on
+        assert engine.status()["skipped_hops"] == 0
+    finally:
+        go_on.set()
+        engine.stop()

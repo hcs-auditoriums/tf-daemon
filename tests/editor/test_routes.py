@@ -1,7 +1,6 @@
 """The EQ in the app: tf5.eq config, TF5Module, GET /api/tf5/eq and the page's EQ toggle."""
 
 import re
-import socket
 from pathlib import Path
 
 import pytest
@@ -31,13 +30,8 @@ def test_shipped_config_keeps_eq_off():
     assert cfg.tf5.eq is False
 
 
-def _closed_port():
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        return s.getsockname()[1]
-
-
-def _app(eq, eq_port=None, usb_patch=None):
-    tf5 = {"host": "127.0.0.1", "port": _closed_port(), "eq": eq}  # no RCP console: EQ is independent
+def _app(port, eq, eq_port=None, usb_patch=None):
+    tf5 = {"host": "127.0.0.1", "port": port, "eq": eq}  # no RCP console: EQ is independent
     if eq_port:
         tf5["eq_port"] = eq_port
     if usb_patch is not None:
@@ -47,8 +41,8 @@ def _app(eq, eq_port=None, usb_patch=None):
     return create_app(cfg, modules), modules
 
 
-def test_eq_route_is_404_when_off():
-    app, modules = _app(eq=False)
+def test_eq_route_is_404_when_off(closed_port):
+    app, modules = _app(closed_port, eq=False)
     try:
         c = app.test_client()
         assert c.get("/api/tf5/eq/0").status_code == 404
@@ -58,8 +52,8 @@ def test_eq_route_is_404_when_off():
         app.extensions["tf_stop"]()
 
 
-def test_eq_route(console):
-    app, _ = _app(eq=True, eq_port=console.port, usb_patch=["InCh 1", "InCh 2", "", "St R", "InCh 40"])
+def test_eq_route(console, closed_port):
+    app, _ = _app(closed_port, eq=True, eq_port=console.port, usb_patch=["InCh 1", "InCh 2", "", "St R", "InCh 40"])
     try:
         c = app.test_client()
         wait_until(lambda: c.get("/api/tf5/eq/0").get_json()["synced"])
@@ -113,12 +107,16 @@ def test_page_has_the_eq_toggle():
     assert 'id="eq-toggle" hidden' in html and 'id="show-eq"' in html
     # The EQ is pushed over /ws/audio ("tf5-eq" messages) and drawn.
     assert '"tf5-eq"' in js and "drawEq()" in js
-    # The page writes the EQ in one place only (eqedit.js: a person's drag / entry), with PUT
-    # and "confirm"; everything else only reads it.
-    writes = re.findall(r"fetch\(`/api/tf5/eq[^`]*`\s*,", js)
-    assert len(writes) == 1
+    # The page writes the EQ in one place only (eqedit.js: a person's drag / entry), through
+    # live.js's deskPut (PUT, with "confirm", never while disconnected); everything else only reads it.
+    assert not re.findall(r"fetch\(`/api/tf5/eq[^`]*`\s*,", js)
+    assert len(re.findall(r"deskPut\(`/api/tf5/eq", js)) == 1
     edit_js = (static / "audio" / "eqedit.js").read_text(encoding="utf-8")
-    assert re.search(r'fetch\(`/api/tf5/eq/\$\{usb\}`, \{\s*method: "PUT".*?confirm: true', edit_js, re.S)
+    assert "deskPut(`/api/tf5/eq/${usb}`, { changes: Object.entries(changes) })" in edit_js
+    live_js = (static / "audio" / "live.js").read_text(encoding="utf-8")
+    put = re.search(r"export async function deskPut\(path, body\) \{(.*?)\n\}\n", live_js, re.S).group(1)
+    assert put.lstrip().startswith("if (!deskLive()) return")
+    assert re.search(r'fetch\(path, \{\s*method: "PUT".*?\.\.\.body, confirm: true', put, re.S)
     assert "--eq:" in (static / "style.css").read_text(encoding="utf-8")
     draw = re.search(r"function drawEq\(\) \{(.*?)\n\}\n", js, re.S).group(1)
     # Same dB scale as the spectrum (the View range; shared with the vocal assist

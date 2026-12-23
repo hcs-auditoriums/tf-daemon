@@ -186,3 +186,13 @@ def test_the_ring_lasts_while_an_open_channel_feeds_it():
     assert ring(one_muted) == pytest.approx(ring(on), abs=1.0)  # the muted mic still hears it (from mic 1)
     assert ring(all_muted) < ring(on) - 20  # nothing feeds it: it fades out
     assert ring(cut) < ring(on) - 6  # cut in the EQ of the channels feeding it
+
+
+def test_the_room_convolution_is_the_whole_filter_block_by_block():
+    from tf_daemon.audio.stage import _FFTConv
+
+    rng = np.random.default_rng(0)
+    h, x = rng.standard_normal(1000), rng.standard_normal(64 * 40)  # 1000: not a whole number of blocks
+    conv = _FFTConv(h, 64)
+    y = np.concatenate([conv(block) for block in x.reshape(-1, 64)])
+    assert y == pytest.approx(np.convolve(x, h)[: len(x)], abs=1e-9)

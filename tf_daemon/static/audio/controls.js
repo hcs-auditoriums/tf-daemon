@@ -1,5 +1,6 @@
 // The input picker, the header menus (open / close) and the spectrum traces with Reset.
 
+import { postJson } from "../common.js";
 import { channelTile, fmtDb, renderPanel } from "./console.js";
 import { eqEditReset } from "./eqedit.js";
 import { buildMinimap, paintMinimap, revealTile } from "./minimap.js";
@@ -142,4 +143,4 @@ for (const [id, key, store] of [["show-live", "showLive", "tf.live"], ["show-avg
   };
 }
 $("reset-peak").disabled = !state.showPeak;
-$("reset-peak").onclick = () => send({ cmd: "reset_peak", channel: state.input });
+$("reset-peak").onclick = () => postJson("/api/audio/reset-peak", { channel: state.input });

@@ -17,13 +17,18 @@ double-tap a handle to put its gain back to 0 dB, or click it for its settings (
 bell / shelf, and LPF on the high band; values to type; locks, after which the band shows a padlock). The toolbar at the top
 left switches the EQ and HPF on and off, undoes and redoes, and compares (A/B) with a
 copied EQ; its menu has Gain flat, Copy, Paste and Compare with before. Every value is
-held to the TF5's ranges. The console sidebar's tool row (**IN · EQ · GATE · COMP · SEND**, as
+held to the TF5's ranges. Undo, redo and compare touch only the bands you changed on this page: one
+someone else changed since is left as it is, and the toolbar says so. The console sidebar's tool row (**IN · EQ · GATE · COMP · SEND**, as
 StageMix's; each lit when that part is on, IN red with +48V) opens the channel's
 **Input**, **Gate**, **Comp** and **Sends** in one panel (**EQ** shows the EQ on the spectrum): gain,
 +48V (asks first), phase; the gate's and compressor's curves with a draggable threshold
 (and ratio); each AUX send's level, ON, pre and pan. Which of these the real desk
 can be read and written for yet, and which are only simulated in demo mode, is in
 [Desk coverage](desk-coverage.md).
+
+**If the connection drops** (or a phone wakes up), the desk controls dim and say *Reconnecting…*
+until the desk's current state is back: nothing can be changed from old values, and a drag or
+change that hadn't gone out is dropped.
 
 **The channel bar** shows every input as a tile in one row that scrolls sideways (swipe, the
 wheel, or a mouse drag; eight across where they fit): number, name and the console's colour,
@@ -51,15 +56,49 @@ config can't take it; **Reset** takes a setting back to its default, and *change
 one that differs from it. Changes apply after a restart (**Restart now**). The whole file
 is editable as text too (the `[[channels]]` list is only there). Update now, and **Run
 another branch or commit** to try something out, are in the Software section; restarting
-and updating ask first. The page checks for updates by itself when it opens.
+and updating ask first, and again if a recording or a ring-out is running (it would be cut
+short). Several people can change settings at once; saving the text when the file has
+changed since you loaded it offers to load the new one or overwrite it. The page checks for updates by itself when it opens.
 
 A second page, **`/rf`**, is an RF spectrum analyzer for a **tinySA** on USB
 serial (connect, sweep, live trace + peak hold, waterfall, and lines at the
 QLX-D receivers' frequencies; the waterfall opens filled with the recent sweeps), ported from
 tinysa-visualizer. A third page, **`/qlxd`**, is a read-only, low-effort
 Wireless Workbench: battery runtime and RF/antenna status of **Shure QLXD4**
-receivers found on a (link-local) network interface. Each is its own module; see
+receivers found on a (link-local) network interface. People adding or removing its **Always
+monitor** addresses at the same time keep each other's changes. Each is its own module; see
 [Architecture](architecture.md).
+
+## Several people at once
+
+**Who is connected.** While another device has a page on its screen, the top bar shows how many
+("2 others"; the number alone on a phone). Tap it for their names and pages, and to rename
+this device; with nobody else there it is in the command palette (**/**, *Connected
+devices*). A browser is one device however many tabs it has, and names itself (*iPad*,
+*iPad 2*, *Windows PC*) until you rename it. One that closes or hides the page is gone at once;
+one that sleeps or leaves the network within a minute.
+
+**Who changed what.** The same panel lists the last 50 changes made from the pages, newest
+first: "iPad 2 · Pastor fader · 20 s" (a drag is one line). It covers the desk, ring-out and
+auto EQ, rings, the RF sweep, recording, wireless, settings and updates; only what was changed,
+never a setting's value or the config's text. Changes made on the desk itself aren't in it, and a
+restart empties it. The RF page's footer says who last set, started or stopped the sweep.
+
+**A PIN for changes (off by default).** *Set a PIN…* at the foot of the panel (or in the
+command palette): from then on everyone can still look at every page, but a device has to enter
+the 4 to 12 digits once before it can change anything, from a fader to a setting. The refused
+change isn't sent again by itself: make it once more after unlocking. **Mute & cancel** of a
+running ring-out never asks. A device stays unlocked for 30 days, until the PIN is changed or
+removed, or the server restarts (everyone enters it again then). Five wrong tries from one
+device mean a wait of up to five minutes.
+
+It keeps people from changing things by mistake; it isn't strong security. The pages
+are plain HTTP, so someone on the same network with the right tools can read the PIN as it is
+typed, or copy an unlocked device's cookie. Anyone may set the first PIN, as anyone could change
+anything before it. Changes made on the desk itself never need it.
+
+The names are only labels, kept in each browser and in this server's memory: anyone can call
+their device anything, so don't rely on them to know who somebody really is.
 
 ## Multitrack recording
 
@@ -68,7 +107,7 @@ WAV. Tick the inputs (all of them by default), name the take if you like and pre
 (**R**); every input's level shows before and during the take, and *CLIP* stays up for 3 s.
 Recording runs on the server: closing the page doesn't stop it, and every open page shows it.
 
-Takes are listed below, newest first, to download as a ZIP or track by track, or delete. All
+Takes are listed below, newest first, to download as a ZIP or track by track, or delete (not while someone is downloading that take). All
 tracks of a take start on the same sample, so they line up when dropped into a DAW at zero.
 
 - Up to 10 s of slow disk loses nothing. Beyond that the lost part is silence in every track,
@@ -97,7 +136,9 @@ time, plus whatever input someone is viewing. A ring shows up as:
   input it comes from (`← Pastor`) and when. Tap a line for the details: every input
   that heard it (the mains, which hear every ring, are only mentioned) and the inputs
   feeding it. **Ignore** stops reporting a frequency (a steady tone that isn't
-  feedback, until restart); **Clear** forgets past rings. The list folds to its title
+  feedback) on every input and for everyone, until restart; `Ignored: 2.5 kHz ×` at the
+  foot of everyone's list, there even with no rings, shows what is ignored, and × restores
+  it. **Clear** forgets past rings. The list folds to its title
   while an EQ band is dragged or its settings are open. **Show** hides the markers and
   the list (the alert stays).
 
@@ -200,6 +241,9 @@ nasality is how a person talks), and the reference is an average voice, so treat
 the result as a starting point for your ears. It analyzes the mic before the EQ
 and dynamics, so compression isn't included.
 
+If someone else is listening on that input, or left a suggestion there, starting or clearing
+asks first.
+
 **Listen live** keeps listening while the person talks instead of stopping
 after 20 s: the suggestion follows the last minute of speech and updates every
 few seconds, and the panel says whether the voice reaches the **mains** (and at
@@ -234,8 +278,9 @@ keep 6 dB of it). A ring this mic causes gets a narrow notch within a second,
 deeper if it persists, and any boost near it is taken out. It **stops itself the
 moment anyone changes that channel's EQ on the desk**, or if the desk stops being
 writable or the EQ is turned off. **Undo auto changes** puts back the EQ from
-before it was turned on, and the panel lists what it did and why. It needs
-`tf5.eq_write` too.
+before it was turned on, except bands someone else has changed since (turning it on again
+from another page doesn't change that),
+and the panel lists what it did and why. It needs `tf5.eq_write` too.
 
 **Mic type and EQ style** (pickers in the panel, remembered per input in the
 browser; defaults from `mic_type` / `eq_style`). The reference speech spectrum is
@@ -267,9 +312,11 @@ particular microphone.
 
 **Ring-out** (needs `tf5.fader_write`; offered as **Ring out…** in the panel). The
 software takes over the chosen mics' faders and EQ and does what an engineer does
-by hand. A popup stays on top the whole time with **Mute & cancel** (or Esc): it
+by hand. A popup stays on top the whole time, on every open audio page, with
+**Mute & cancel** (on the page that started it also Esc): it
 mutes every ring-out channel at once, then puts their faders and EQ back as they
-were; they stay muted until you press **Unmute**.
+were; they stay muted until you press **Unmute**. Once a ring-out is over, a cancel
+from a page that hasn't caught up changes nothing.
 
 1. One mic at a time, the others in the ring-out muted. The high-pass goes on at the
    mic type's floor (100 Hz for head-worn mics; a higher one stays). The fader starts
@@ -307,8 +354,9 @@ were; they stay muted until you press **Unmute**.
    sings, until you press **Done**.
 
 It stops on its own and hands back the desk: when anyone moves one of those faders
-or changes their EQ on the desk (it leaves everything as it is), when no page has
-been watching for 10 s while it is raising faders (faders back to where they were),
+or changes their EQ on the desk (it leaves everything as it is), when the page that
+started it has been gone for 10 s while it is raising faders (faders back to where they
+were; a reload is fine, and **Keep watching** on another page keeps it going too),
 and when the desk can't be written or a fader move isn't confirmed (faders back).
 Before it starts, the fader the TF Editor protocol reports must match the one RCP
 reports, and after every move RCP must follow; if not, it doesn't move faders.
@@ -324,7 +372,8 @@ shown channel's whole EQ (EQ on, the high-pass, every band's type, frequency, ga
 and Q) under a name, e.g. the actor's; pick a profile and **Recall** to put it on
 the channel you're looking at, on any channel; **Copy from…** copies another
 channel's EQ straight across. Recall and copy ask first and can be undone (Undo
-puts back the EQ from before the first change). Profiles are saved in
+puts back the EQ from before the first change, except bands someone else changed since).
+Saving under a name already in use asks whether to replace it. Profiles are saved in
 `profiles_file` and survive restarts.
 
 `[vocal]`: `enabled`, `inputs` (0-based inputs that are vocal mics; `[]` = any),
@@ -334,10 +383,14 @@ it for taste), `auto_allowed` (false), `profiles_file` (`eq_profiles.json`),
 `mic_type` (`generic`), `eq_style` (`speech`), `ringout_ceiling_db` (6),
 `ringout_margin_db` (6). API: `GET /api/vocal/status`,
 `POST /api/vocal/start|stop|clear` `{"channel": n}` (start also takes `"live": true`,
-`"mic"` and `"style"`),
+`"mic"` and `"style"`; start, clear and auto take `"page"`, an id the page makes up, and
+answer 409 with `"taken": true` when another page is listening or left a suggestion there,
+unless `"replace": true`),
 `POST /api/vocal/apply|undo` `{"channel": n, "confirm": true}`,
-`POST /api/vocal/auto` `{"channel": n, "on": true, "confirm": true}` (or `"on": false`),
+`POST /api/vocal/profiles/save` `{"channel": n, "name": s}` (409 if the name is taken, unless
+`"replace": true`), `POST /api/vocal/auto` `{"channel": n, "on": true, "confirm": true}` (or `"on": false`),
 `POST /api/vocal/auto/undo` `{"channel": n, "confirm": true}`,
-`GET /api/vocal/ringout` (the page's poll is the "someone is watching" heartbeat),
+`GET /api/vocal/ringout?page=id` (the starting page's poll is the "someone is watching" heartbeat),
 `POST /api/vocal/ringout/start` `{"mics": [{"channel": n, "mic": id, "style": id}], "tone": true,
-"confirm": true}`, `POST /api/vocal/ringout/abort` (Mute & cancel), `.../unmute`, `.../finish`.
+"page": id, "confirm": true}`, `POST /api/vocal/ringout/abort` (Mute & cancel), `.../unmute`,
+`.../finish`, `.../watch` (Keep watching; needs `"page"`), each with `"id"`: the ring-out meant.

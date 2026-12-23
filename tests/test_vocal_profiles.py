@@ -58,6 +58,85 @@ def test_copy_eq_between_channels(app_for):
     assert c.post("/api/vocal/profiles/copy", json={"channel": 1, "from": 1, "confirm": True}).status_code == 400
 
 
+def set_eq(c, ch, *changes):
+    """An edit from another page (PUT /api/tf5/eq/<n>)."""
+    r = c.put(f"/api/tf5/eq/{ch}", json={"changes": [list(x) for x in changes], "confirm": True}).get_json()
+    assert r["ok"] and all(x["confirmed"] for x in r["results"])
+
+
+def test_undo_leaves_a_band_someone_else_changed_since_wholly_theirs(app_for):
+    a, tf5 = app_for()
+    b = a.application.test_client()  # a second person
+    lm, hm = "PEQ/Bank/Band:0/", "PEQ/Bank/Band:1/"
+    for name, freq, gain in (("Mine", 7000, -400), ("Before", 5000, 200)):  # both bands, both values
+        set_eq(b, 1, *((x + p, v) for x in (lm, hm) for p, v in (("Frequency", freq), ("Gain", gain))))
+        a.post("/api/vocal/profiles/save", json={"channel": 1, "name": name})
+    before = raw(tf5, 1)
+    a.post("/api/vocal/profiles/recall", json={"channel": 1, "name": "Mine", "confirm": True})
+    set_eq(b, 1, (hm + "Gain", -730))  # one value of one band
+    d = a.post("/api/vocal/undo", json={"channel": 1, "confirm": True}).get_json()
+    assert d["ok"] and d["kept"] == 1 and d["sent"] == 2
+    assert raw(tf5, 1) == {**before, hm + "Frequency": 7000, hm + "Gain": -730}
+
+
+def test_undo_sees_a_change_to_a_value_of_the_band_it_did_not_write(app_for):
+    a, tf5 = app_for()
+    b = a.application.test_client()
+    band = "PEQ/Bank/BandL/"
+    a.post("/api/vocal/profiles/save", json={"channel": 1, "name": "Mine"})
+    set_eq(b, 1, (band + "Gain", -300))
+    a.post("/api/vocal/profiles/recall", json={"channel": 1, "name": "Mine", "confirm": True})  # the gain only
+    set_eq(b, 1, (band + "Frequency", 3210))
+    now = raw(tf5, 1)
+    assert a.post("/api/vocal/undo", json={"channel": 1, "confirm": True}).status_code == 400
+    assert raw(tf5, 1) == now
+
+
+def test_undo_changes_nothing_once_someone_else_changed_it_all(app_for):
+    a, tf5 = app_for()
+    b = a.application.test_client()
+    gain = "PEQ/Bank/BandL/Gain"
+    a.post("/api/vocal/profiles/save", json={"channel": 1, "name": "Mine"})
+    set_eq(b, 1, (gain, -300))
+    r = a.post("/api/vocal/profiles/recall", json={"channel": 1, "name": "Mine", "confirm": True}).get_json()
+    assert [x["path"] for x in r["results"]] == [gain]
+    assert a.get("/api/vocal/status").get_json()["undo"] == {"1": True}
+    set_eq(b, 1, (gain, 500))
+    assert a.get("/api/vocal/status").get_json()["undo"] == {}  # not offered any more
+    for error in ("nothing undone: the EQ was changed since", "nothing to undo"):
+        r = b.post("/api/vocal/undo", json={"channel": 1, "confirm": True})
+        assert r.status_code == 400 and r.get_json()["error"] == error
+        assert raw(tf5, 1)[gain] == 500
+
+
+def test_undo_after_two_recalls_stops_at_someone_elses_change(app_for):
+    a, tf5 = app_for()
+    b = a.application.test_client()
+    gain = "PEQ/Bank/BandL/Gain"
+    recall = {"channel": 1, "name": "Mine", "confirm": True}
+    a.post("/api/vocal/profiles/save", json={"channel": 1, "name": "Mine"})
+    set_eq(b, 1, (gain, -300))
+    a.post("/api/vocal/profiles/recall", json=recall)
+    set_eq(b, 1, (gain, 500))
+    a.post("/api/vocal/profiles/recall", json=recall)
+    assert a.post("/api/vocal/undo", json={"channel": 1, "confirm": True}).get_json()["ok"]
+    assert raw(tf5, 1)[gain] == 500  # what the last recall replaced, not -3 dB
+
+
+def test_saving_over_a_profile_needs_replace(app_for):
+    a, tf5 = app_for()
+    b = a.application.test_client()
+    assert a.post("/api/vocal/profiles/save", json={"channel": 0, "name": "Narrator"}).get_json()["ok"]
+    saved = a.get("/api/vocal/profiles").get_json()["profiles"]
+    r = b.post("/api/vocal/profiles/save", json={"channel": 1, "name": " Narrator "})
+    assert r.status_code == 409 and r.get_json()["exists"] and r.get_json()["name"] == "Narrator"
+    assert a.get("/api/vocal/profiles").get_json()["profiles"] == saved
+    r = b.post("/api/vocal/profiles/save", json={"channel": 1, "name": "Narrator", "replace": True})
+    assert r.get_json()["ok"]
+    now = a.get("/api/vocal/profiles").get_json()["profiles"]
+    assert [p["name"] for p in now] == ["Narrator"] and now[0]["from"] == "Lead Vox"
+
+
 def test_profiles_survive_a_restart_and_can_be_deleted(app_for):
     c, _ = app_for()
     c.post("/api/vocal/profiles/save", json={"channel": 0, "name": "Narrator"})

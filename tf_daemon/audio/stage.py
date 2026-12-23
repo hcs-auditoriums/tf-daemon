@@ -18,10 +18,10 @@ and tested without one:
   cutting it in their EQ, makes it fade out, as a real ring would. A muted mic still hears it
   while another channel sustains it.
 * Each mic hears its talker, stage noise, and the PA after the PA-to-mic delay,
-  through a leak path with a couple of resonances. Every 5 ms step the channels
+  through a leak path with a couple of resonances. Every step the channels
   go through their *current* desk EQ (read from the desk, e.g. the simulated
   TF5) and faders into the mains, and the mains feed the leak. The loop delay
-  (~17 ms) is longer than a step, so this is a real loop: push a fader or boost
+  (~17 ms) is never shorter than a step, so this is a real loop: push a fader or boost
   the EQ at a leak resonance and it rings, then runs away (a limiter keeps the
   mains bounded).
 * The mains go out on the stereo-bus USB channels; the house mic (``synth.house_mic``)
@@ -44,7 +44,7 @@ from ..dsp.eq import eq_curve, section_db
 from .sources import VoiceGen, _PacedSource, make_pink_noise, sim_levels
 
 SPEED_OF_SOUND = 343.0
-STEP = 240  # samples per loop step (5 ms): the leak delay must be at least this
+MIN_LEAK_DELAY = 240  # samples (5 ms): the loop runs in steps as long as the leak delay
 EQ_TAPS = 512  # linear-phase FIR per channel EQ (adds 5.3 ms, like a real desk's latency)
 LEAK_TAPS = 256
 LIMIT = 0.9  # mains soft limit (sine-peak full scale = 1)
@@ -135,18 +135,27 @@ class _Conv:
 
 
 class _FFTConv:
-    """Streaming FFT (overlap-add) convolution, for long filters such as a room."""
+    """Streaming FFT convolution for long filters such as a room: the filter is cut into
+    block-long parts (uniform partitioned overlap-save), so a block costs two short FFTs
+    however long the filter is. Every call takes exactly ``block`` samples."""
 
     def __init__(self, h: np.ndarray, block: int) -> None:
-        self.n = 1 << math.ceil(math.log2(block + len(h) - 1))
-        self.H = np.fft.rfft(h, self.n)
-        self.tail = np.zeros(len(h) - 1)
+        self.block = block
+        parts = math.ceil(len(h) / block)
+        padded = np.concatenate((h, np.zeros(parts * block - len(h)))).reshape(parts, block)
+        self.H = np.fft.rfft(padded, 2 * block, axis=1)
+        self.X = np.zeros_like(self.H)  # the last ``parts`` input spectra, a ring: X[pos] is the newest
+        self.pos = 0
+        self.last = np.zeros(block)
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
-        y = np.fft.irfft(np.fft.rfft(x, self.n) * self.H, self.n)[: len(x) + len(self.tail)]
-        y[: len(self.tail)] += self.tail
-        self.tail = y[len(x) :].copy()
-        return y[: len(x)]
+        self.pos = (self.pos - 1) % len(self.X)
+        self.X[self.pos] = np.fft.rfft(np.concatenate((self.last, x)))
+        self.last = x.copy()
+        k = len(self.X) - self.pos
+        y = np.einsum("ij,ij->j", self.X[self.pos :], self.H[:k])
+        y += np.einsum("ij,ij->j", self.X[: self.pos], self.H[k:])
+        return np.fft.irfft(y, 2 * self.block)[self.block :]
 
 
 class _Talker:
@@ -212,11 +221,11 @@ class StageSource(_PacedSource):
         self._turn_env = np.zeros(len(self.talkers))
 
         # The PA -> mic leak: delay, gain and resonances.
-        self.leak_delay = max(STEP, round(s.pa_distance_m / SPEED_OF_SOUND * fs))
+        self.leak_delay = max(MIN_LEAK_DELAY, round(s.pa_distance_m / SPEED_OF_SOUND * fs))
         freqs = np.fft.rfftfreq(LEAK_TAPS, 1 / fs)
         freqs[0] = freqs[1] / 2
         self._leak_h = fir_from_db(s.pa_leak_db + _bells_db(freqs, LEAK_RESONANCES, fs), LEAK_TAPS)
-        self._pa = np.zeros(self.leak_delay + LEAK_TAPS + STEP)  # mains history, newest last
+        self._pa = np.zeros(2 * self.leak_delay + LEAK_TAPS)  # mains history, newest last
 
         # The room, as heard by the house mic: the PA arriving after the distance,
         # then an exponentially decaying diffuse tail.
@@ -303,15 +312,15 @@ class StageSource(_PacedSource):
 
         dry = []
         for k, t in enumerate(self.talkers):
-            v = t.colour(t.voice.block(n) * self._speech_amp) * gates[k]
+            v = t.colour(t.voice.block(n, float(gates[k].max())) * self._speech_amp) * gates[k]
             noise, t.noise_pos = self._noise_block(t.noise_pos, n)
             dry.append(v + noise + tone)
         mics = np.zeros((len(self.talkers), n))
         mains = np.zeros(n)
         master = 10 ** (self.desk.master_db() / 20)
         d, L = self.leak_delay, LEAK_TAPS
-        for a in range(0, n, STEP):
-            b = min(a + STEP, n)
+        for a in range(0, n, d):  # the leak is that late: a step can be as long
+            b = min(a + d, n)
             m = b - a
             end = len(self._pa) - (d - m)
             leak = np.convolve(self._pa[end - (m + L - 1) : end], self._leak_h, "valid")

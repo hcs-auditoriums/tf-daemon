@@ -17,6 +17,9 @@ const state = {
   snap: null,
   sort: loadItem("qlxd.sort", "") || "name",
   netLoaded: false,
+  hosts: [],            // the hosts the box was last filled with: what an edit started from
+  iface: "",            // the server's interface
+  ifacePicked: false,   // another one was chosen here and isn't saved yet
 };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -34,6 +37,7 @@ function connect() {
       if (msg.type !== "state") return;
       state.snap = msg;
       if (!state.netLoaded) loadNet(msg);
+      else refreshNet(msg.settings);
       renderStatus();
       renderCards();
     },
@@ -42,16 +46,17 @@ function connect() {
 
 // ------------------------------------------------------------------ network panel
 
-async function loadInterfaces(selected) {
+async function loadInterfaces() {
   const sel = $("iface");
   try {
     const list = await (await fetch("/api/qlxd/interfaces")).json();
+    const selected = state.ifacePicked ? sel.value : state.iface;
     sel.replaceChildren(new Option("Auto (first link-local)", ""), ...list.map((i) => {
       const addrs = i.ipv4.length ? i.ipv4.join(", ") : "no IPv4";
       return new Option(`${i.name} — ${addrs}${i.up ? "" : " (down)"}`, i.name);
     }));
     if (selected && !list.some((i) => i.name === selected)) sel.add(new Option(`${selected} (not present)`, selected));
-    sel.value = selected || "";
+    sel.value = selected;
   } catch (e) {
     $("error").textContent = `⚠ could not list interfaces: ${e.message}`;
   }
@@ -59,15 +64,31 @@ async function loadInterfaces(selected) {
 
 function loadNet(s) {
   state.netLoaded = true;
-  $("hosts").value = s.settings.hosts.join("\n");
-  loadInterfaces(s.settings.interface);
+  fillHosts(s.settings.hosts);
+  state.iface = s.settings.interface;
+  loadInterfaces();
   if (!s.demo && !s.network.interface) showNet(true);  // nothing usable yet: open the panel
+}
+
+function fillHosts(hosts) {
+  state.hosts = hosts;
+  $("hosts").value = hosts.join("\n");
+}
+
+// Settings someone else saved show up here too, except in what is being edited.
+function refreshNet({ hosts, interface: iface }) {
+  const box = $("hosts"), shown = state.hosts.join("\n");
+  if (box.value === shown && document.activeElement !== box && hosts.join("\n") !== shown) fillHosts(hosts);
+  if (iface !== state.iface && document.activeElement !== $("iface")) {
+    state.iface = iface;
+    loadInterfaces();
+  }
 }
 
 function showNet(open) {
   $("net").hidden = !open;
   $("toggle-net").setAttribute("aria-expanded", String(open));
-  if (open && state.snap) loadInterfaces($("iface").value || state.snap.settings.interface);
+  if (open && state.snap) loadInterfaces();
 }
 
 async function post(path, body) {
@@ -77,9 +98,17 @@ async function post(path, body) {
 }
 
 $("toggle-net").onclick = () => showNet($("net").hidden);
+$("iface").onchange = () => { state.ifacePicked = true; };
+// Only what was changed here is sent, so what others saved meanwhile stays.
 $("save-net").onclick = async () => {
-  const data = await post("/api/qlxd/settings", { interface: $("iface").value, hosts: $("hosts").value });
-  if (data.ok) $("hosts").value = data.settings.hosts.join("\n");
+  const hosts = $("hosts").value, iface = $("iface").value;
+  const body = { hosts, base: state.hosts };
+  if (state.ifacePicked) body.interface = iface;
+  const data = await post("/api/qlxd/settings", body);
+  if (!data.ok) return;
+  if ($("hosts").value === hosts) fillHosts(data.settings.hosts);
+  else state.hosts = hosts.split(/[\s,]+/).filter(Boolean);   // typed on meanwhile: that edit started from what was sent
+  if ($("iface").value === iface) { state.iface = data.settings.interface; state.ifacePicked = false; }
 };
 $("rescan").onclick = () => post("/api/qlxd/rescan");
 $("sort").value = state.sort;
