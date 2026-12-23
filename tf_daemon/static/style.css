@@ -157,6 +157,7 @@ header {
 nav { display: flex; gap: 4px; flex-wrap: wrap; }
 .tabs { flex-wrap: nowrap; background: none; padding: 0; }
 .tabs a { min-height: var(--h); border-radius: var(--r-m); }
+@media (max-width: 1100px) { header h1 { display: none; } .tabs a { padding: 0 8px; } }   /* a tablet: seven tabs and the menus on one row */
 
 /* Grows into what's left of the top bar; a zero basis keeps it on the first row (the ring
    alert inside shrinks instead). */
@@ -420,7 +421,7 @@ main.page {
 }
 .page .muted { color: var(--muted); font-size: var(--t-s); margin: 0; }
 .page .muted.error { color: var(--bad); }
-.page .muted:empty { display: none; }
+.page .muted:empty:not(td) { display: none; }
 .cfg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .cfg-head input[type=search], #ref { width: min(280px, 100%); }
 .cfg-more > summary, .set-group > summary { display: flex; align-items: center; gap: 8px; min-height: var(--h); }
@@ -826,13 +827,15 @@ div.help-row { color: var(--muted); }
   main.split:not(:has(> .pane[hidden])) > .pane.waterfall { height: calc(var(--plot-h) * 0.4); }
   .workspace { flex: none; flex-direction: column; }
   main.page { overflow: visible; }
-  /* The top bar in one or two rows (no title, the connection as its dot alone). */
+  /* The top bar in one or two rows (no title, the tabs swipe sideways, the connection as its dot alone). */
   header { gap: 8px; padding: 4px 8px; }
-  header h1 { display: none; }
   .status { flex: 0 1 auto; min-width: 0; }
   .conn { font-size: 0; }
-  .tabs { gap: 0; }
-  .tabs a { padding: 0 8px; }   /* five tabs beside the connection and ☰ */
+  .tabs { gap: 0; flex: 1 1 calc(100% - 84px); min-width: 0; overflow-x: auto;   /* beside the dot and ☰ */
+    scrollbar-width: none; overscroll-behavior-x: contain; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { flex: none; }
+  header:has(#menus-btn) .tabs { flex-basis: 0; }   /* on its side, the ring alert is on this row too */
   /* The audio page: tabs, the connection and ☰ on one row; a ring alert on the next; the
      menus only while ☰ is open. */
   header:has(#menus-btn) .status { display: contents; }
@@ -872,7 +875,7 @@ div.help-row { color: var(--muted); }
   .cp-fadersec .cp-value { font-size: var(--t-xl); line-height: 1.1; }
   .cp-fader { display: flex; flex-direction: column-reverse; gap: 8px; min-height: 0; padding: 8px 14px 0; }
   .cp-meter { width: auto; height: 8px; margin: 0; flex: none; }
-  .cp-meter-fill { width: calc(var(--lvl) * 100%); height: 100%; }
+  .cp-meter-fill { width: calc(var(--lvl) * 100%); height: 100% !important; transition: width 90ms linear; }
   .cp-scale { width: auto; height: 14px; margin: 0; justify-self: auto; }
   .cp-scale span { right: auto; bottom: auto; left: calc(var(--p) * 100%); transform: translateX(-50%); }
   .cp-track { width: auto; height: 36px; border-radius: var(--r-m); }

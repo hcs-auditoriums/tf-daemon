@@ -168,7 +168,7 @@ function render() {
 
 startFeed({
   onData: (d) => { data = d; render(); },
-  onState: (up) => { $("conn").textContent = up ? "connected" : "server unreachable"; },
+  onState: (up) => { $("conn").classList.toggle("ok", up); $("conn").textContent = up ? "connected" : "server unreachable"; },
 });
 
 // /mix?geq=st&hz=2500 (a ring's GEQ band, from the ring list) opens that GEQ with the band marked.

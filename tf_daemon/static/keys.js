@@ -273,5 +273,6 @@ function closeHelp() {
 function kbd(k) { return el("kbd", "pal-keys", k.length > 1 && !k.includes("+") && k !== "mod" ? k : showKey(k)); }
 
 const bar = document.querySelector("nav.tabs");
+bar?.querySelector("[aria-current]")?.scrollIntoView({ inline: "center", block: "nearest" });   // a phone's tabs swipe sideways
 if (bar) bar.title = "Shift+← / Shift+→ to switch pages · / for commands · ? for help";
 window.tfCommands = () => all().filter(runnable).map((c) => ({ title: c.title, group: c.group || "", keys: c.keys || [] }));

@@ -39,6 +39,7 @@ function paintBar(bar) {
   bar.hidden = !live;
   const [f, band, text] = reading(live ? meters.levels[state.input] : null);
   bar.firstChild.style.height = `${f * 100}%`;
+  bar.style.setProperty("--lvl", f.toFixed(3));   // a phone's lies across (style.css)
   bar.dataset.lvl = band;
   bar.title = `Desk meter (${meters?.point || ""}): ${text}`;
   bar.setAttribute("aria-valuetext", text);
