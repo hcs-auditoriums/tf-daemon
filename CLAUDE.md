@@ -25,12 +25,15 @@ All hardware (TF5, QLX-D, tinySA, audio) is simulated in the dev container. Don'
 write ad-hoc fakes or plan how to test against real devices; this is the recipe:
 
 1. `docker compose ps`. If `app` isn't `healthy`: `docker compose up -d --build`.
-2. `./dev quick` while working: fix + format + mypy + every test but the slow ones (~5 s);
+2. `./dev quick` while working: fix + format + mypy + every test but the slow ones (~12 s);
    only problems print. `./dev check [pytest args]` is the same with the slow tests
-   (~20 s, includes `tests/test_live.py` and `tests/test_browser.py`, the pages in headless
+   (~50 s, includes `tests/test_live.py` and `tests/test_browser.py`, the pages in headless
    Chromium); run it once before committing. Target with a path or `-k`; `-n 0` for serial.
    For a change to the pages (`tf_daemon/static/`), add or extend a browser check rather
    than eyeballing it.
+   Several checkouts (git worktrees) at once: give each its own container, or they take over each
+   other's: `COMPOSE_PROJECT_NAME=tf-<name> DEV_PORT=8081 ./dev check`, then `docker compose down`
+   with the same variables.
 3. The server reloads on save. Check behaviour with
    `curl -s localhost:8080/api/status` (and `/api/tf5/status`, `/api/qlxd/state`,
    `/api/rf/state`, `/api/audio/meta`, `/api/tf5/eq/<n>`).

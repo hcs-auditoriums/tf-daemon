@@ -53,6 +53,15 @@ def pytest_xdist_auto_num_workers(config):
     return max(1, cores - max(1, cores // 4))
 
 
+def pytest_collection_modifyitems(config, items):
+    """Slow tests first, dealt out so each worker gets its share: xdist starts every worker on a
+    contiguous part of the list, and by file the simulations and browsers all came last, at once."""
+    workers = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1"))
+    if workers > 1:
+        items.sort(key=lambda i: i.get_closest_marker("slow") is None)  # stable: by file otherwise
+        items[:] = [item for w in range(workers) for item in items[w::workers]]
+
+
 def _make_way_for_the_servers() -> None:
     """Lower this worker's priority. Linux keeps it per thread, and what a thread starts inherits
     it: the launcher thread, started first, keeps the normal one for the servers it starts."""
@@ -152,7 +161,7 @@ def client_for():
         c.stop()
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def browser():
     sync_api = pytest.importorskip("playwright.sync_api", reason="Playwright not installed (the dev image has it)")
     with sync_api.sync_playwright() as p:
@@ -166,8 +175,10 @@ def page(browser):
     """A fresh page that records every script error and console error. ``page.writes``: its
     requests that change something, still unanswered (helpers.eq_settled)."""
     ctx = browser.new_context(viewport={"width": 1280, "height": 800})
-    # The Config page asks GitHub for the newest version as it opens: not from a test.
+    # The Config page asks GitHub for the newest version as it opens, and for the branches when
+    # "Try another" does: not from a test.
     ctx.route("**/api/system/check", lambda route: route.fulfill(json={"ok": True, "up_to_date": True, "latest": ""}))
+    ctx.route("**/api/system/refs", lambda route: route.fulfill(json={"ok": True, "branches": ["main"]}))
     pg = ctx.new_page()
     pg.errors = []  # type: ignore[attr-defined]
     pg.on("pageerror", lambda e: pg.errors.append(f"pageerror: {e}"))

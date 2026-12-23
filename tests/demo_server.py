@@ -25,6 +25,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _server_env() -> dict[str, str]:
+    """This environment, with the compiled modules kept for the next server (outside the repo, where
+    the dev container writes none)."""
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONPYCACHEPREFIX": f"{tempfile.gettempdir()}/tf-test-pycache"}
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
+    return env
+
+
 class DemoServer:
     def __init__(self, read_only: bool = False, start_s: float = 30.0) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="tf-test-server-"))
@@ -40,7 +48,7 @@ class DemoServer:
                 stdout=subprocess.DEVNULL,
                 stderr=log,
                 pass_fds=[s.fileno()],
-                env={**os.environ, "PYTHONPATH": str(ROOT)},
+                env=_server_env(),
             )
         try:
             self._wait_ready(time.monotonic() + start_s)
@@ -97,6 +105,14 @@ def main(config: str, fd: int, read_only: bool) -> None:
     setup_logging("WARNING")
     app_module.SimConsole = partial(app_module.SimConsole, drift_s=0)  # type: ignore[assignment,misc]
     cfg = load_config(config, source_overrides(demo=True))
+
+    def source_already_running(*args, **kw):  # the first spectrum needs 0.7 s of audio: don't wait for it
+        source = build_source(*args, **kw)
+        source.head_start_s = cfg.dsp.fft_size / cfg.audio.samplerate + 0.1
+        return source
+
+    build_source = app_module.build_source
+    app_module.build_source = source_already_running  # type: ignore[assignment]
     app = app_module.create_app(cfg, app_module.build_modules(cfg), config_path=config)
 
     @app.before_request

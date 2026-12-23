@@ -116,11 +116,13 @@ KIND_RANK = {"tail": 1, "sustained": 2, "growing": 3}
 
 def narrowband_levels(frames: np.ndarray, freqs: list[float], samplerate: int, window: np.ndarray) -> np.ndarray:
     """Level (dBFS, sine-peak) of each row of ``frames`` at each frequency: (rows, len(freqs))."""
-    n = frames.shape[1]
-    t = np.arange(n) / samplerate
-    basis = window[None, :] * np.exp(-2j * np.pi * np.asarray(freqs, dtype=np.float64)[:, None] * t[None, :])
-    amp = 2.0 * np.abs(frames.astype(np.float64) @ basis.T) / float(np.sum(window))
-    return amp_db(amp)
+    t = np.arange(frames.shape[1]) / samplerate
+    phase = 2 * np.pi * t[:, None] * np.asarray(freqs, dtype=np.float64)[None, :]
+    # cos and sin apart, in the samples' own float32: a complex basis makes numpy copy every
+    # input's samples to complex128 first, twice the time.
+    basis = (window[:, None] * np.hstack((np.cos(phase), np.sin(phase)))).astype(np.float32)
+    re, im = np.hsplit(frames.astype(np.float32, copy=False) @ basis, 2)
+    return amp_db(2.0 * np.hypot(re, im).astype(np.float64) / float(np.sum(window)))
 
 
 def geq_band(freq: float) -> float:

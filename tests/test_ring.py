@@ -3,6 +3,8 @@
 Signals are synthesized at 48 kHz and fed hop by hop, as the engine does.
 """
 
+import functools
+
 import numpy as np
 import pytest
 from helpers import make_config, wait_until
@@ -36,8 +38,13 @@ def speech(seconds, tone_db=-200.0, tone_hz=2500.0, seed=3):
     return np.concatenate(out).astype(np.float64)
 
 
+@functools.cache
+def pink(seed):
+    return make_pink_noise(1 << 20, np.random.default_rng(seed))
+
+
 def noise(seconds, db, seed=1):
-    return make_pink_noise(1 << 20, np.random.default_rng(seed))[: int(seconds * FS)] * 10 ** (db / 20) / np.sqrt(2)
+    return pink(seed)[: int(seconds * FS)] * 10 ** (db / 20) / np.sqrt(2)
 
 
 def tone(seconds, f, db):

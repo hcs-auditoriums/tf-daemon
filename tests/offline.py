@@ -1,6 +1,8 @@
 """Offline rigs for the vocal tests: the simulated stage run hop by hop, as fast as the
 CPU allows (no real-time pacing), and a desk whose EQ the stage hears."""
 
+import threading
+
 import numpy as np
 
 from tf_daemon.audio.stage import FlatDesk, StageSettings, StageSource
@@ -22,8 +24,11 @@ class OfflineEngine:
         self.inputs = [Channel(i, f"In {i + 1}") for i in range(source.channels)]
         self.rings = RingLog()
         self.frame_taps = []
-        self.buf = np.zeros((FRAME, source.channels), np.float32)
+        # Column by column: each input contiguous, as it is read (interleaved, every read misses the cache).
+        self._store = np.zeros((4 * FRAME, source.channels), np.float32, order="F")
+        self._end = FRAME  # the newest FRAME samples end here
         self.t = 0.0
+        self._running = threading.Lock()  # a ring-out's thread and the test may both run the stage
 
     def add_tap(self, tap):
         pass
@@ -38,15 +43,24 @@ class OfflineEngine:
         pass
 
     def run(self, seconds):
-        hop = np.zeros((HOP, self.source.channels), np.float32)
         for _ in range(int(seconds * FS / HOP)):
-            for j in range(0, HOP, BLOCK):
-                self.source._fill(hop[j : j + BLOCK])
-            self.buf = np.concatenate((self.buf[HOP:], hop))  # one copy per hop, not per block
-            self.t += HOP / FS
-            frames = {i: self.buf[:, i] for i in self.analyzed}
-            for tap in self.frame_taps:
-                tap(frames, self.t)
+            with self._running:
+                self._hop()
+
+    def _hop(self):
+        if self._end + HOP > len(self._store):  # full: only now move the frame to the start, of a new
+            # store: a tap may still hold the last frames.
+            old, self._store = self._store, np.zeros_like(self._store)
+            self._store[:FRAME] = old[self._end - FRAME : self._end]
+            self._end = FRAME
+        for j in range(self._end, self._end + HOP, BLOCK):
+            self.source._fill(self._store[j : j + BLOCK])
+        self._end += HOP
+        buf = self._store[self._end - FRAME : self._end]
+        self.t += HOP / FS
+        frames = {i: buf[:, i] for i in self.analyzed}
+        for tap in self.frame_taps:
+            tap(frames, self.t)
 
 
 class RawDesk(FlatDesk):

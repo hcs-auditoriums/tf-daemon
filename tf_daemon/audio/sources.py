@@ -70,6 +70,7 @@ class _PacedSource(Source):
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._late = 0
+        self.head_start_s = 0.0  # audio already due when it starts: emitted at once (the tests' servers)
 
     def _fill(self, block: np.ndarray) -> None:
         raise NotImplementedError
@@ -81,7 +82,7 @@ class _PacedSource(Source):
 
     def _run(self, sink: Sink) -> None:
         period = self.blocksize / self.samplerate
-        t_next = time.monotonic()
+        t_next = time.monotonic() - self.head_start_s
         while not self._stop.is_set():
             if self.behind():
                 self._stop.wait(0.005)
@@ -133,6 +134,7 @@ class VoiceGen:
 
     MAX_HARMONICS = 48
     VOICE_FMAX = 5000.0
+    INAUDIBLE = 1e-7  # -140 dB
 
     def __init__(
         self, rng: np.random.Generator, samplerate: int, blocksize: int, f0_range: tuple[float, float] = (95.0, 240.0)
@@ -146,8 +148,6 @@ class VoiceGen:
         self._env = 0.0
         self._voiced = False
         self._seg_left = 0  # samples remaining in current syllable or gap
-        self._k = np.arange(1, self.MAX_HARMONICS + 1, dtype=np.float64)[:, None]
-        self._k_amp = 1.0 / self._k  # ~ -6 dB/octave rolloff
         self._t = np.arange(1, blocksize + 1, dtype=np.float64)
 
     def _next_segment(self) -> None:
@@ -159,7 +159,9 @@ class VoiceGen:
         else:
             self._seg_left = int(fs * self._rng.uniform(0.04, 0.35))
 
-    def block(self, n: int) -> np.ndarray:
+    def block(self, n: int, gain: float = 1.0) -> np.ndarray:
+        """The next ``n`` samples. ``gain``: the most the caller will turn them up by; a block that
+        would be inaudible then (under INAUDIBLE) is zeros, not worked out."""
         fs = self.samplerate
         if self._seg_left <= 0:
             self._next_segment()
@@ -176,20 +178,29 @@ class VoiceGen:
         phase = self._phase + np.cumsum(2 * np.pi * f0 / fs)
         self._phase = float(phase[-1] % (2 * np.pi))
 
-        # Harmonics below the voice bandwidth, normalized to unit RMS. Those above it at the
-        # lowest pitch in the block would all be masked off: skip computing them.
-        m = min(len(self._k), int(self.VOICE_FMAX / float(np.min(f0))) + 1)
-        k = self._k[:m]
-        mask = (k * f0[None, :]) < self.VOICE_FMAX
-        amps = self._k_amp[:m] * mask
-        norm = np.sqrt(0.5 * np.sum(amps * amps, axis=0))
-        v = np.sum(amps * np.sin(k * phase[None, :]), axis=0) / norm
-
         # Syllable envelope: ~10 ms attack/release.
         target = 1.0 if self._voiced else 0.0
         env_end = self._env + (target - self._env) * (1.0 - np.exp(-n / (0.01 * fs)))
         env = self._env + (env_end - self._env) * (self._t[:n] / n)
+        loudest = max(self._env, float(env_end)) * gain
         self._env = float(env_end)
+        if loudest < self.INAUDIBLE:
+            return np.zeros(n)
+
+        # Harmonics below the voice bandwidth (~ -6 dB/octave), normalized to unit RMS. The sum of
+        # sin(k * phase) / k is the imaginary part of a polynomial in exp(i * phase): Horner's
+        # rule needs one sine per sample instead of one per harmonic.
+        z = np.exp(1j * phase)
+        v = np.zeros(n, np.complex128)
+        power: np.ndarray | float = 0.0
+        f0_max = float(np.max(f0))
+        for k in range(min(self.MAX_HARMONICS, int(self.VOICE_FMAX / float(np.min(f0))) + 1), 0, -1):
+            # Only the top harmonics cross the bandwidth within the block.
+            amp = 1.0 / k if k * f0_max < self.VOICE_FMAX else (k * f0 < self.VOICE_FMAX) / k
+            v += amp
+            v *= z
+            power = power + amp * amp
+        v = v.imag / np.sqrt(0.5 * power)
         return v * env
 
 
