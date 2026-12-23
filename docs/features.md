@@ -17,13 +17,18 @@ double-tap a handle to put its gain back to 0 dB, or click it for its settings (
 bell / shelf, and LPF on the high band; values to type; locks, after which the band shows a padlock). The toolbar at the top
 left switches the EQ and HPF on and off, undoes and redoes, and compares (A/B) with a
 copied EQ; its menu has Gain flat, Copy, Paste and Compare with before. Every value is
-held to the TF5's ranges. The console sidebar's tool row (**IN · EQ · GATE · COMP · SEND**, as
+held to the TF5's ranges. Undo, redo and compare touch only the bands you changed on this page: one
+someone else changed since is left as it is, and the toolbar says so. The console sidebar's tool row (**IN · EQ · GATE · COMP · SEND**, as
 StageMix's; each lit when that part is on, IN red with +48V) opens the channel's
 **Input**, **Gate**, **Comp** and **Sends** in one panel (**EQ** shows the EQ on the spectrum): gain,
 +48V (asks first), phase; the gate's and compressor's curves with a draggable threshold
 (and ratio); each AUX send's level, ON, pre and pan. Which of these the real desk
 can be read and written for yet, and which are only simulated in demo mode, is in
 [Desk coverage](desk-coverage.md).
+
+**If the connection drops** (or a phone wakes up), the desk controls dim and say *Reconnecting…*
+until the desk's current state is back: nothing can be changed from old values, and a drag or
+change that hadn't gone out is dropped.
 
 **The channel bar** shows every input as a tile in one row that scrolls sideways (swipe, the
 wheel, or a mouse drag; eight across where they fit): number, name and the console's colour,
@@ -324,7 +329,8 @@ shown channel's whole EQ (EQ on, the high-pass, every band's type, frequency, ga
 and Q) under a name, e.g. the actor's; pick a profile and **Recall** to put it on
 the channel you're looking at, on any channel; **Copy from…** copies another
 channel's EQ straight across. Recall and copy ask first and can be undone (Undo
-puts back the EQ from before the first change). Profiles are saved in
+puts back the EQ from before the first change, except bands someone else changed since).
+Saving under a name already in use asks whether to replace it. Profiles are saved in
 `profiles_file` and survive restarts.
 
 `[vocal]`: `enabled`, `inputs` (0-based inputs that are vocal mics; `[]` = any),
@@ -336,7 +342,8 @@ it for taste), `auto_allowed` (false), `profiles_file` (`eq_profiles.json`),
 `POST /api/vocal/start|stop|clear` `{"channel": n}` (start also takes `"live": true`,
 `"mic"` and `"style"`),
 `POST /api/vocal/apply|undo` `{"channel": n, "confirm": true}`,
-`POST /api/vocal/auto` `{"channel": n, "on": true, "confirm": true}` (or `"on": false`),
+`POST /api/vocal/profiles/save` `{"channel": n, "name": s}` (409 if the name is taken, unless
+`"replace": true`), `POST /api/vocal/auto` `{"channel": n, "on": true, "confirm": true}` (or `"on": false`),
 `POST /api/vocal/auto/undo` `{"channel": n, "confirm": true}`,
 `GET /api/vocal/ringout` (the page's poll is the "someone is watching" heartbeat),
 `POST /api/vocal/ringout/start` `{"mics": [{"channel": n, "mic": id, "style": id}], "tone": true,

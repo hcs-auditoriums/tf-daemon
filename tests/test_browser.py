@@ -398,14 +398,16 @@ def test_sidebar_fader_and_on_set_the_desk(page):
     import json
     import urllib.request
 
+    usb = 9  # its own: other tests, run at the same time, mute Pastor or need its ring
+
     def fader():
         with urllib.request.urlopen(URL + "/api/tf5/channels", timeout=5) as r:
-            p = json.loads(r.read())["channels"][0]["params"]
+            p = json.loads(r.read())["channels"][usb]["params"]
         return p["Fader/Level"]["value"], p["Fader/On"]["value"]
 
     def put(body):
         req = urllib.request.Request(
-            URL + "/api/tf5/fader/0",
+            f"{URL}/api/tf5/fader/{usb}",
             method="PUT",
             headers={"Content-Type": "application/json"},
             data=json.dumps({**body, "confirm": True}).encode(),
@@ -414,7 +416,7 @@ def test_sidebar_fader_and_on_set_the_desk(page):
 
     open_page(page, "/")
     page.wait_for_function("document.querySelectorAll('#channels button').length >= 1", timeout=8000)
-    page.locator("#channels button", has_text="Pastor").click()
+    page.locator(f"#channels [data-input='{usb}']").click()
     track = page.locator("#console-panel .cp-track.writable")
     track.wait_for(timeout=8000)  # writable: the demo desk allows faders
     level0, on0 = fader()

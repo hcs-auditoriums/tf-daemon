@@ -11,8 +11,8 @@
 //   double-tap a handle its gain back to 0 dB (as in TF StageMix)
 //   pinch               Q of the band dragged / selected, else the bell nearest the fingers
 //
-// Every change is undoable (undoEq / redoEq, per input); applyEq sets a whole EQ at once (paste,
-// compare, undo). The toolbar over the plot is eqbar.js.
+// Every change is undoable (eqhistory.js); setEq sets a whole EQ at once (paste, compare). The
+// toolbar over the plot is eqbar.js.
 //
 // Every change is a person's: each drag / entry is sent with "confirm" (PUT /api/tf5/eq/<usb>).
 // While dragging, the curve is redrawn here with the desk's own filter maths (a copy of
@@ -20,6 +20,8 @@
 // throttled to one in flight, always the latest position.
 
 import { eqHalf, eqHandles, eqLocked, eqLocks, eqY } from "./eq.js";
+import { beginStep, record } from "./eqhistory.js";
+import { deskPut, eqLive, onDeskLost } from "./live.js";
 import { fOfX, PAD, W } from "./plot.js";
 import { $, canvas, el, state } from "./shared.js";
 
@@ -80,24 +82,20 @@ export const bandCurve = (eq, key, freqs) => freqs.map((f) => bandDb(eq, key, f)
 // ------------------------------------------------------------------ writes (throttled)
 
 let inflight = false;
-let pending = null;   // {usb, changes: {path: raw}} waiting to go out
+const pending = new Map();   // usb -> {path: raw} waiting to go out
 
 function send(usb, changes) {
   state.eqSettling = true;   // the preview stays until the desk's echoes are done (below)
-  if (pending && pending.usb === usb) Object.assign(pending.changes, changes);
-  else pending = { usb, changes: { ...changes } };
+  pending.set(usb, { ...pending.get(usb), ...changes });
   if (!inflight) flush();
 }
 function flush() {
-  if (!pending) return;
-  const { usb, changes } = pending;
-  pending = null;
+  if (!pending.size) return;
+  const [usb, changes] = pending.entries().next().value;
+  pending.delete(usb);
   inflight = true;
-  fetch(`/api/tf5/eq/${usb}`, {
-    method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ changes: Object.entries(changes), confirm: true }),
-  }).then((r) => r.json()).catch(() => ({ ok: false, error: "server unreachable" }))
-    .then((d) => { inflight = false; if (!d.ok) alert(d.error || "The desk didn't take that."); flush(); settled(); });
+  deskPut(`/api/tf5/eq/${usb}`, { changes: Object.entries(changes) })
+    .then((d) => { inflight = false; if (!d.ok && !d.dropped) alert(d.error || "The desk didn't take that."); flush(); settled(); });
 }
 
 // The desk echoes each value written, one by one, for a while after: applied as they came, the
@@ -107,16 +105,18 @@ function flush() {
 // the desk's newest state is taken once. A drag holds it until the release (settle()).
 const SETTLE_MS = 250;
 let settleTimer = null;
+const own = new Map();   // "key.name" -> the raw values it had and was set to here since it last settled
 function settle() {
   state.eqSettling = true;
   settled();
 }
 function settled() {
-  if (!state.eqSettling || inflight || pending) return;
+  if (!state.eqSettling || inflight || pending.size) return;
   clearTimeout(settleTimer);
   settleTimer = setTimeout(() => {
-    if (inflight || pending) return;  // another edit went out meanwhile: wait for that one
+    if (inflight || pending.size) return;  // another edit went out meanwhile: wait for that one
     state.eqSettling = false;
+    own.clear();
     if (state.eqPushed) { state.eq = state.eqPushed; state.eqPushed = null; state.dirty = true; }
   }, SETTLE_MS);
 }
@@ -134,7 +134,7 @@ function limited(key, s) {
 
 // The desk changes for a band's new settings (raw values: Hz x10, dB x100, Q x1000), already limited.
 const TYPE_RAW = { bell: 0, shelf: 1, lpf: 2, hpf: 2 };
-function rawFor(key, s) {
+export function rawFor(key, s) {
   if (key === "EQ") return s.on === undefined ? {} : { "PEQ/On": s.on ? 1 : 0 };
   if (key === "HPF") {
     const out = {};
@@ -159,13 +159,31 @@ export const BAND_TYPES = { L: ["bell", "shelf"], H: ["bell", "shelf", "lpf"] };
 const KIND = { bell: "bell", lpf: "lpf", hpf: "hpf" };
 export const typeOf = (b) => (b.type === "low_shelf" || b.type === "high_shelf" ? "shelf" : b.type);
 
-let batch = false;   // applyEq: many edits, one step in the history
-function edit(key, s) {
+// One setting of an EQ (as the desk reports it), by band and name.
+function setting(eq, key, name) {
+  const part = key === "EQ" ? eq : key === "HPF" ? eq?.hpf : eq?.bands.find((x) => x.label === key);
+  return part && (name === "type" ? typeOf(part) : part[name]);
+}
+const rawOf = (key, name, value) => JSON.stringify(rawFor(key, { [name]: value }));
+// ... on the desk now: the newest from the desk, which may still be waiting for this page's own
+// changes to settle; but what was just set here while the desk only shows its way there.
+export function deskNow(key, name) {
+  const pushed = state.eqPushed && setting(state.eqPushed.eq, key, name);
+  return !state.eqPushed || own.get(`${key}.${name}`)?.has(rawOf(key, name, pushed))
+    ? setting(state.eq?.eq, key, name) : pushed;
+}
+// A band's settings, whole ("EQ": on alone): the history's unit.
+const NAMES = { EQ: ["on"], HPF: ["on", "freq"] };
+export const bandNow = (key, read = deskNow) =>
+  Object.fromEntries((NAMES[key] || ["type", "freq", "gain", "q"]).map((name) => [name, read(key, name)]));
+
+export function edit(key, s) {
   const d = state.eq, eq = d && d.eq;
-  if (!eq) return;
-  if (!batch && !drag && !pinch) remember();
+  if (!eq || !eqLive()) return;
+  if (!drag && !pinch) beginStep();
   lastTap = null;   // a change between two taps: not a double-tap
   s = limited(key, s);
+  const shown = (k, name) => setting(eq, k, name), was = bandNow(key, shown);
   if (key === "EQ") eq.on = !!s.on;
   else if (key === "HPF") Object.assign(eq.hpf, s);
   else {
@@ -178,81 +196,47 @@ function edit(key, s) {
   d.curve = eqCurve(eq, d.freqs);
   state.dirty = true;
   send(d.index, rawFor(key, s));
+  for (const name in s) {
+    const id = `${key}.${name}`;
+    if (!own.has(id)) own.set(id, new Set([rawOf(key, name, was[name])]));
+    own.get(id).add(rawOf(key, name, s[name]));
+  }
+  record(d.index, { key, from: was, to: bandNow(key, shown) });
 }
 
-// ------------------------------------------------------------------ history, whole-EQ changes
+// ------------------------------------------------------------------ whole-EQ changes
 
-// Undo / redo per input, in this browser: the EQ as it was before each change (a drag is one).
-const history = new Map();   // input -> {undo: [eq...], redo: [eq...]}
-const UNDO_MAX = 50;
-const hist = () => { if (!history.has(state.input)) history.set(state.input, { undo: [], redo: [] }); return history.get(state.input); };
 export const eqSnapshot = () => (state.eq && state.eq.eq ? structuredClone(state.eq.eq) : null);
-// The EQ just before the first change made here to each input, and when: what "Compare with
-// before" goes back to. Kept for the page's life, whatever the undo limit drops; a change made
-// on the desk before then is part of it, so comparing never undoes someone else's work.
-const start = new Map();   // input -> {eq, at}
-export const eqBefore = () => start.get(state.input) || null;
-// Every change a person makes (a drag, a typed value, a toolbar button) starts here.
-let onUserEdit = () => {};
-export function onEqUserEdit(fn) { onUserEdit = fn; }
-function remember() {
-  const snap = eqSnapshot();
-  if (!snap) return;
-  onUserEdit();
-  if (!start.has(state.input)) start.set(state.input, { eq: structuredClone(snap), at: Date.now() });
-  const h = hist();
-  h.undo.push(snap);
-  if (h.undo.length > UNDO_MAX) h.undo.shift();
-  h.redo = [];
-  onHistory();
-}
-let onHistory = () => {};
-export function onEqHistory(fn) { onHistory = fn; }
-export const canUndo = () => hist().undo.length > 0;
-export const canRedo = () => hist().redo.length > 0;
-export function undoEq() { step(hist().undo, hist().redo); }
-export function redoEq() { step(hist().redo, hist().undo); }
-function step(from, to) {
-  if (!from.length || !editable()) return;
-  to.push(eqSnapshot());
-  applyEq(from.pop(), false);
-  onHistory();
-}
 
 // Set the whole EQ to ``target`` (an eq as the desk reports it): only what differs is written.
-// One step in the history unless ``record`` is false (undo / redo keep their own).
-export function applyEq(target, record = true) {
+// Called in eqhistory.js's collect, which makes it one change.
+export function setEq(target) {
   const eq = state.eq && state.eq.eq;
   if (!eq || !target || !editable()) return;
-  if (record) remember();
-  batch = true;
-  try {
-    if (target.on !== eq.on) edit("EQ", { on: target.on });
-    if (target.hpf && eq.hpf) {
-      const s = {};
-      if (target.hpf.on !== eq.hpf.on) s.on = target.hpf.on;
-      if (target.hpf.freq !== eq.hpf.freq) s.freq = target.hpf.freq;
-      if (Object.keys(s).length) edit("HPF", s);
-    }
-    for (const t of target.bands || []) {
-      const b = eq.bands.find((x) => x.label === t.label);
-      if (!b || !PATH[t.label]) continue;
-      const s = {};
-      if (typeOf(t) !== typeOf(b) && (t.label === "L" || t.label === "H")) s.type = typeOf(t);
-      for (const k of ["freq", "gain", "q"]) if (t[k] !== undefined && t[k] !== b[k]) s[k] = t[k];
-      if (Object.keys(s).length) edit(t.label, s);
-    }
-  } finally {
-    batch = false;
+  if (target.on !== eq.on) edit("EQ", { on: target.on });
+  if (target.hpf && eq.hpf) {
+    const s = {};
+    if (target.hpf.on !== eq.hpf.on) s.on = target.hpf.on;
+    if (target.hpf.freq !== eq.hpf.freq) s.freq = target.hpf.freq;
+    if (Object.keys(s).length) edit("HPF", s);
   }
-  if (pop) showPop(pop.dataset.key);
+  for (const t of target.bands || []) {
+    const b = eq.bands.find((x) => x.label === t.label);
+    if (!b || !PATH[t.label]) continue;
+    const s = {};
+    if (typeOf(t) !== typeOf(b) && (t.label === "L" || t.label === "H")) s.type = typeOf(t);
+    for (const k of ["freq", "gain", "q"]) if (t[k] !== undefined && t[k] !== b[k]) s[k] = t[k];
+    if (Object.keys(s).length) edit(t.label, s);
+  }
 }
+export function refreshPop() { if (pop) showPop(pop.dataset.key); }
 // A single change from the toolbar (EQ / HPF on, ...): one undoable step.
 export function editEq(key, s) { if (editable()) edit(key, s); }
 
 // ------------------------------------------------------------------ pointer: hit, drag, wheel
 
-export const editable = () => state.showEq && state.eq && state.eq.writable && state.eq.index === state.input && state.eq.eq;
+export const eqShown = () => state.showEq && state.eq && state.eq.writable && state.eq.index === state.input && state.eq.eq;
+export const editable = () => eqLive() && eqShown();   // not while reconnecting (live.js)
 function hit(x, y) {
   let best = null, dist = HIT_PX;
   for (const h of eqHandles()) {
@@ -286,7 +270,7 @@ function startPinch() {
   const b = chosen ? bell(chosen)
     : bands.filter((x) => x.type === "bell").sort((x, y) => Math.abs(Math.log(x.freq / mid)) - Math.abs(Math.log(y.freq / mid)))[0];
   if (!b || eqLocks(b.label).q) return;
-  if (!drag || !drag.moved) remember();
+  if (!drag || !drag.moved) beginStep();
   drag = null;
   pinch = { key: b.label, d0: spread(), q0: b.q };
   state.eqSelected = b.label;
@@ -352,7 +336,7 @@ canvas.addEventListener("pointermove", (e) => {
   if (axes.freq) s.freq = Math.round(fOfX(clamp(x, PAD.l, W - PAD.r)) * 10) / 10;  // not off the plot
   if (axes.gain) s.gain = Math.round(gainAt(y) * 10) / 10;
   if (!Object.keys(s).length) return;   // all locked: nothing to drag
-  if (!drag.moved) remember();          // the whole drag is one step back
+  if (!drag.moved) beginStep();         // the whole drag is one step back
   drag.moved = true;
   canvas.style.cursor = "grabbing";
   edit(drag.key, s);
@@ -532,12 +516,16 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop()
 // Another input, or the overlay hidden: nothing to edit.
 export function eqEditReset() {
   closePop();
-  drag = null;
+  drag = pinch = null;
+  own.clear();
   state.eqEditing = false;
   clearTimeout(settleTimer);
   state.eqSettling = false;
   if (state.eqPushed) { state.eq = state.eqPushed; state.eqPushed = null; state.dirty = true; }
 }
+
+// The connection lost (live.js): the drag and what hadn't gone out are dropped.
+onDeskLost(() => { pending.clear(); touches.clear(); eqEditReset(); });
 
 // For the browser tests: where the handles are (canvas CSS px).
 window.tfEqHandles = () => eqHandles().map((h) => ({ key: h.key, x: h.x, y: h.y, locked: eqLocked(h.key) }));

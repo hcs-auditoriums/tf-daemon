@@ -480,6 +480,12 @@ details[open]:is(.cfg-more, .set-group, .rec-take) > summary::before { content: 
 }
 .cp-note { color: var(--muted); margin: 0; }
 .cp-err { color: var(--bad); }
+/* The connection lost: the desk controls take no input until the desk's state is back (audio/live.js). */
+.console-panel[inert] > *, .strip-panel[inert] > *, .eq-bar[inert] > * { opacity: 0.4; }
+.console-panel[inert]::before {
+  content: "Reconnecting…"; position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 21;
+  padding: 8px 12px; border-radius: var(--r-m); background: var(--control); color: var(--text); font-size: var(--t-s); white-space: nowrap;
+}
 /* The name at the foot of the strip, in the channel's colour (StageMix / the desk's scribble strip). */
 .cp-head { padding: 4px 8px 8px; border-radius: var(--r-m); border-top: 4px solid var(--ch); background: var(--bg); text-align: center; }
 .cp-head > span { display: block; }
@@ -691,6 +697,8 @@ main:has(.vocal-panel:not([hidden]), .strip-panel:not([hidden])) .ring-list { ri
 .eqb-btn[aria-pressed="true"], .sp-toggle[aria-pressed="true"] { color: var(--ok); background: #1d3a2b; }
 .eqb-btn[aria-pressed="true"]:hover:not(:disabled) { color: var(--ok); }
 .eqb-menu { position: relative; }
+.eqb-note { align-self: center; padding: 0 8px; font-size: var(--t-s); background: var(--panel); border-radius: var(--r-m); }
+.eqb-note:empty { display: none; }
 .eqb-panel { position: absolute; top: calc(100% + 4px); left: 0; display: flex; flex-direction: column; gap: 4px; padding: 8px; min-width: 180px; }
 .eqb-panel .eqb-btn { justify-items: start; color: var(--text); font-weight: 400; white-space: nowrap; }
 
@@ -893,7 +901,7 @@ div.help-row { color: var(--muted); }
   /* The EQ toolbar: EQ, HPF, undo, redo, A/B and ⋯ across; the menu opens in place, under them. */
   .eq-bar { position: static; flex-wrap: wrap; gap: 4px; padding: 8px; background: var(--panel); border-top: 1px solid var(--border); }
   .eq-bar > .eqb-btn, .eqb-menu { flex: 1 1 0; }
-  .eqb-menu[open] { flex: 1 0 100%; }
+  .eqb-menu[open], .eqb-note { flex: 1 0 100%; }
   .eqb-panel { position: static; display: grid; grid-template-columns: 1fr 1fr; min-width: 0; margin-top: 4px;
                padding: 0; background: none; border: 0; box-shadow: none; }
   .eqb-panel .eqb-btn { justify-items: center; white-space: normal; }
