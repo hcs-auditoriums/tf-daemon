@@ -61,6 +61,18 @@ Wireless Workbench: battery runtime and RF/antenna status of **Shure QLXD4**
 receivers found on a (link-local) network interface. Each is its own module; see
 [Architecture](architecture.md).
 
+## Several people at once
+
+**Who is connected.** While another device has a page on its screen, the top bar shows how many
+("2 others"; the number alone on a phone). Tap it for their names and pages, and to rename
+this device; with nobody else there it is in the command palette (**/**, *Connected
+devices*). A browser is one device however many tabs it has, and names itself (*iPad*,
+*iPad 2*, *Windows PC*) until you rename it. One that closes or hides the page is gone at once;
+one that sleeps or leaves the network within a minute.
+
+The names are only labels, kept in each browser and in this server's memory: anyone can call
+their device anything, so don't rely on them to know who somebody really is.
+
 ## Multitrack recording
 
 The **Record** page (`/record`) records the USB inputs, each to its own mono 24-bit / 48 kHz

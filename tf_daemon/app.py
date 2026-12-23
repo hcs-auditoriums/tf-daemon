@@ -27,6 +27,7 @@ from .console.module import TF5Module
 from .console.patch import patch_from, stereo_inputs
 from .console.sim import SimConsole
 from .modules import Module
+from .people import register_people
 from .qlxd.engine import QLXDEngine
 from .qlxd.module import QLXDModule
 from .record.engine import RecordEngine
@@ -172,6 +173,7 @@ def create_app(cfg: Config, modules: list[Module], start: bool = True, config_pa
     for m in modules:
         m.register(app, sock)
     register_system(app, cfg.update, config_path)
+    register_people(app)
 
     @app.get("/")
     def index():

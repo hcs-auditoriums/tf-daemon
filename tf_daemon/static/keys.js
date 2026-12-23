@@ -14,6 +14,7 @@
 // and a command whose `when()` is false lets the key through (Ctrl+Z with no EQ to undo).
 
 import { el } from "./common.js";
+import { openPeople } from "./people.js";
 
 // A command: {title, run, keys?: [...], when?: () => bool, group?: "EQ", help?: false}. A provider
 // is a function returning commands, called each time the palette opens (e.g. one per channel).
@@ -65,6 +66,7 @@ addCommands(() => [
     when: () => !!document.documentElement.requestFullscreen,
     run: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}) },
   { title: "Reload page", group: "Window", run: () => window.location.reload() },
+  { title: "Connected devices, name this one…", group: "Server", run: openPeople },
   { title: "Keyboard shortcuts and commands", keys: ["?"], group: "Help", run: () => openHelp() },
 ]);
 
