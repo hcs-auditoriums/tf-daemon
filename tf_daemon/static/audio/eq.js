@@ -2,7 +2,7 @@
 
 import { drawPanelEq, rebuildPanel, schedulePanel } from "./console.js";
 import { bandCurve, eqCurve, eqEditReset } from "./eqedit.js";
-import { H, PAD, W, xOf } from "./plot.js";
+import { cornerReserve, H, PAD, W, xOf } from "./plot.js";
 import { $, C, ctx, fmtHz, loadInt, save, state } from "./shared.js";
 
 // The EQ set on the console for the channel on the shown input (pushed as
@@ -119,7 +119,7 @@ export function drawEq() {
   const top = PAD.t, bot = H - PAD.b, x0 = PAD.l, x1 = W - PAD.r;
   const half = eqHalf();
   const yEq = eqY;
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.lineWidth = 1;
   ctx.strokeStyle = C.eq; ctx.fillStyle = C.eq;
 
@@ -133,7 +133,9 @@ export function drawEq() {
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
   const step = half > 40 ? 12 : 6;
   const edge = Math.floor((half - 2) / step) * step;
+  const clear = top + cornerReserve().h + 8;   // under the sidebar button
   for (let db = edge; db >= -edge; db -= step) {
+    if (yEq(db) < clear) continue;
     ctx.fillText(`${db > 0 ? "+" : ""}${db}`, x1 - 4, yEq(db));
   }
   ctx.textAlign = "left"; ctx.textBaseline = "top";
@@ -185,7 +187,7 @@ export function drawEq() {
 
 // Where a locked handle's padlock is: just right of its label (canvas CSS px).
 function lockSpot(h) {
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   const big = h.key === state.eqSelected;
   return { x: h.x + ctx.measureText(h.label).width / 2 + 7, y: h.y - (big ? 8 : 6) - 6 };
 }
@@ -237,7 +239,7 @@ function drawReadout(d) {
     ctx.fillText(t, cx, y + ht / 2 + 0.5);
     cx += ctx.measureText(t).width;
   });
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   readoutShown = parts.map(([t, k]) => (locks[k] ? `[locked] ${t}` : t)).join(sep);
 }
 window.tfEqReadout = () => readoutShown;

@@ -24,3 +24,10 @@ once it ships or we drop it.
   versus the pack just going out of range while the actor is off stage (harmless). Signals
   to combine: the QLX-D's RF / antenna levels, whether the channel had voice just before,
   and the fader being up. Review the log after rehearsal to find bad spots or frequencies.
+- **Listen to a channel live in the browser.** A **Listen** button on the Audio page that
+  plays the selected input on the phone, tablet or computer showing the page (like a solo),
+  with a volume control; the desk isn't changed. For checking a mic or finding a buzz, not
+  for in-ears: expect 0.1 to 0.2 s of delay. The recorder's tap on the captured blocks
+  (`record/engine.py`) is the place to start. The inputs are pre-fader and pre-EQ; Main L / R
+  give the mix. Browsers only allow AudioWorklet over HTTPS, so on plain HTTP it needs
+  another way to play, or HTTPS first.

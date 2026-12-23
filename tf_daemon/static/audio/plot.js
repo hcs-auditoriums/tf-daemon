@@ -23,6 +23,15 @@ export function resize() {
 }
 new ResizeObserver(resize).observe(canvas);
 
+// How far the sidebar button reaches into the plot from its top right corner (canvas CSS px),
+// for what is drawn there to keep clear of it; nothing while it isn't shown.
+const cornerBtn = $("console-btn");
+export function cornerReserve() {
+  if (!cornerBtn.offsetWidth) return { w: 0, h: 0 };
+  return { w: Math.max(0, W - PAD.r - cornerBtn.offsetLeft),
+           h: Math.max(0, cornerBtn.offsetTop + cornerBtn.offsetHeight - PAD.t) };
+}
+
 export const xOf = (f) => PAD.l + (Math.log10(f) - state.logMin) / (state.logMax - state.logMin) * (W - PAD.l - PAD.r);
 export const fOfX = (x) => 10 ** (state.logMin + (x - PAD.l) / (W - PAD.l - PAD.r) * (state.logMax - state.logMin));
 const yOf = (db) => PAD.t + (state.dbMax - db) / (state.dbMax - state.dbMin) * (H - PAD.t - PAD.b);
@@ -34,7 +43,7 @@ const F_MINOR = [30, 40, 60, 70, 80, 90, 300, 400, 600, 700, 800, 900, 3000, 400
 export const fmtF = (f) => (f >= 1000 ? `${+(f / 1000).toFixed(f % 1000 ? 1 : 0)}k` : `${Math.round(f)}`);
 
 export function drawGrid() {
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.lineWidth = 1;
   ctx.fillStyle = C.muted;
 

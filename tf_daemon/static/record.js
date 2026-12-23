@@ -56,6 +56,7 @@ function render() {
     r.box.checked = on.has(i.index);
     r.box.disabled = !!rec;
     r.row.classList.toggle("off", !on.has(i.index));
+    r.row.classList.toggle("silent", i.peak_db <= -100);
     r.bar.style.width = `${Math.min(100, Math.max(0, 100 * (1 - i.peak_db / METER_FLOOR)))}%`;
     if (i.peak_db >= CLIP_DB) r.clipUntil = now + CLIP_HOLD_MS;
     const clip = now < r.clipUntil;
@@ -68,6 +69,7 @@ function render() {
   const button = $("rec");
   button.textContent = rec ? "Stop" : "Record";
   button.classList.toggle("on", !!rec);
+  document.querySelector(".rec-bar").classList.toggle("recording", !!rec);
   button.disabled = busy || (!rec && !picked.length);
   $("time").textContent = clock(rec ? rec.seconds : 0);
   document.title = rec ? "● Recording · tf-daemon" : "tf-daemon · Record";
