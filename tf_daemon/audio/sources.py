@@ -200,8 +200,7 @@ class VoiceGen:
             v += amp
             v *= z
             power = power + amp * amp
-        v = v.imag / np.sqrt(0.5 * power)
-        return v * env
+        return v.imag / np.sqrt(0.5 * power) * env
 
 
 class SynthSource(_PacedSource):
