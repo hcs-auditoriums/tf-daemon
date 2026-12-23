@@ -2,7 +2,6 @@
 
 import json
 import logging
-import socket
 import time
 
 import pytest
@@ -288,10 +287,8 @@ def test_garbage_from_the_console_reconnects(console, client_for):
     wait_until(lambda: client.connects >= 2 and client.synced, timeout=10)
 
 
-def test_unreachable_console_is_reported():
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        port = s.getsockname()[1]
-    client = TFEditorClient("127.0.0.1", port)
+def test_unreachable_console_is_reported(closed_port):
+    client = TFEditorClient("127.0.0.1", closed_port)
     client.start()
     try:
         wait_until(lambda: client.last_error is not None)
@@ -348,10 +345,8 @@ def test_cli_prints_eq(console, capsys):
     assert_read_only(console)
 
 
-def test_cli_reports_failure(capsys):
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        port = s.getsockname()[1]
-    assert editor_cli.main(["127.0.0.1", "--port", str(port), "--timeout", "0.5"]) == 1
+def test_cli_reports_failure(closed_port, capsys):
+    assert editor_cli.main(["127.0.0.1", "--port", str(closed_port), "--timeout", "0.5"]) == 1
     assert "not synchronized" in capsys.readouterr().out
 
 
