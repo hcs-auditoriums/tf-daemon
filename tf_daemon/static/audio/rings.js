@@ -90,10 +90,27 @@ function renderRings() {
   const list = $("ring-list");
   list.hidden = !state.showRingList || !(state.rings.length || state.ignoredRings.length);
   if (list.hidden) return;
+  if (pressing) { redrawDue = true; return; }
   if (ignoredLine.parentNode !== list) list.append(ignoredLine);
   while (list.firstChild !== ignoredLine) list.firstChild.remove();
   paintIgnored();
   if (state.rings.length) ignoredLine.before(...ringRows());
+}
+
+// Rows are rebuilt on every message, and a button replaced between press and release gets no
+// click: the list waits while something in it is pressed.
+let pressing = false, redrawDue = false, pressTimer = 0;
+function endPress(delay) {
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => {
+    pressing = false;
+    if (redrawDue) { redrawDue = false; renderRings(); }
+  }, delay);
+}
+$("ring-list").addEventListener("pointerdown", () => { clearTimeout(pressTimer); pressing = true; });
+$("ring-list").addEventListener("click", () => endPress(0), true);   // once the button's handler has run
+for (const type of ["pointerup", "pointercancel"]) {
+  addEventListener(type, () => { if (pressing) endPress(300); });   // a drag or a scroll: no click comes
 }
 
 function ringRows() {
