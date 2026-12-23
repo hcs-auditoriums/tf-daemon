@@ -10,6 +10,7 @@ tf_daemon/
                    EngineModule, the base of the RF and QLX-D modules
   files.py         write_atomic: state and config files are replaced, never half-written
   hub.py           FrameHub: latest-value broadcast shared by the modules
+  sockets.py       websocket pings; a client that vanished is dropped, freeing its thread
   system.py        /config page: config.toml editing, restart, self-update (a branch or commit)
   config_edit.py   one setting at a time in config.toml (the /config page's settings form)
   vocal/           ── vocal EQ assist (everything it does lives here) ──
@@ -107,7 +108,8 @@ Data flow:
 3. The frame is encoded as int16 centi-dB and published to a `FrameHub` that
    keeps only the latest frame.
 4. **WebSocket threads** (one per client) send each new frame. Slow clients
-   simply skip frames.
+   simply skip frames. A client that vanished (a phone out of range) is dropped in under
+   a minute (`sockets.py`), so it doesn't hold its thread.
 
 Feature areas are **modules** (`tf_daemon/modules.py`). The audio module owns
 its device, threads and routes (`/api/audio/*`, `/ws/audio`); the RF module owns

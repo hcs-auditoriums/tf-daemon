@@ -34,6 +34,7 @@ from .record.module import RecordModule
 from .rf.devices import RFDevice, SimTinySA, TinySADevice
 from .rf.engine import RangeHint, RFEngine, fit_span
 from .rf.module import RFModule
+from .sockets import drop_dead_clients
 from .system import register_system
 from .vocal.module import VocalModule
 
@@ -166,6 +167,7 @@ def create_app(cfg: Config, modules: list[Module], start: bool = True, config_pa
     """``config_path`` is the file the /config page edits (None: editing disabled)."""
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
     sock = Sock(app)
+    drop_dead_clients(app)
 
     for m in modules:
         m.register(app, sock)
