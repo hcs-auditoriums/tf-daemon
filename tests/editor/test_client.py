@@ -190,6 +190,8 @@ def test_bad_pushes_are_ignored(console, client_for):
 def test_events_are_answered_like_tf_editor(console, client_for):
     client = client_for(console)
     wait_until(lambda: client.synced)
+    # The handshake's last frames may still be on their way to the console when synced is set.
+    wait_until(lambda: len(console.sent_by_client()) >= len(EXPECTED_HANDSHAKE))
     n = len(console.raw)
     console.push_event("KeepAlive")
     console.push_event("NotifySyncStatus", "SCN0INI:23 SCN0REQ:0 LIB0INI:142")

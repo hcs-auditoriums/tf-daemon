@@ -6,6 +6,7 @@
 // shown as not available (docs/desk-coverage.md).
 
 import { dynGraph } from "./dyngraph.js";
+import { deskLive, deskPut, deskSignal, onDeskLive, onDeskLost } from "./live.js";
 import { $, el, loadStr, save, state } from "./shared.js";
 
 const TABS = [["input", "Input"], ["gate", "Gate"], ["comp", "Comp"], ["sends", "Sends"]];
@@ -22,11 +23,11 @@ let picked = loadStr("tf.stripTab", "eq", ["input", "eq", "gate", "comp", "sends
 let timer = null, loading = false;
 async function load() {
   clearTimeout(timer);
-  if (!loading) {
+  if (!loading && deskLive()) {
     loading = true;
     const usb = state.input;
     try {
-      const r = await fetch(`/api/tf5/strip/${usb}`);
+      const r = await fetch(`/api/tf5/strip/${usb}`, { signal: deskSignal() });
       if (r.ok && usb === state.input) { data = await r.json(); render(); }
       else if (r.status === 404) data = null;
     } catch { /* server restarting: try again */ } finally { loading = false; }
@@ -36,11 +37,12 @@ async function load() {
 // Another input shown: its strip at once.
 export function stripInputChanged() { data = null; render(); load(); }
 
-// Writes: one in flight per section, the latest values merged into the next.
-const queue = new Map();   // "section|mix" -> changes
+// Writes: one in flight, the latest values merged into the next, each for the input it was made on.
+const queue = new Map();   // "usb|section|mix" -> changes
 let busy = false;
 function write(section, changes, mix) {
-  const k = `${section}|${mix ?? ""}`;
+  if (!data || !deskLive()) return;
+  const k = `${state.input}|${section}|${mix ?? ""}`;
   queue.set(k, { ...(queue.get(k) || {}), ...changes });
   if (section === "sends") {
     const row = data.sends.mixes.find((m) => m.mix === mix);
@@ -53,18 +55,16 @@ async function flush() {
   if (busy || !queue.size) return;
   const [k, changes] = queue.entries().next().value;
   queue.delete(k);
-  const [section, mix] = k.split("|");
+  const [usb, section, mix] = k.split("|");
   busy = true;
-  try {
-    const r = await fetch(`/api/tf5/strip/${state.input}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ section, changes, mix: mix === "" ? undefined : Number(mix), confirm: true }),
-    });
-    const d = await r.json();
-    note(d.ok ? "" : d.error || "Not changed.");
-  } catch { note("Server unreachable."); } finally { busy = false; }
+  const d = await deskPut(`/api/tf5/strip/${usb}`, { section, changes, mix: mix === "" ? undefined : Number(mix) });
+  busy = false;
+  if (Number(usb) === state.input) note(d.ok || d.dropped ? "" : d.error || "Not changed.");
   if (queue.size) flush(); else load();
 }
+// The connection lost: the panel is emptied (a slider being dragged goes with it), then read again.
+onDeskLost(() => { queue.clear(); data = built = null; render(); });
+onDeskLive(() => load());
 function note(text) { const n = panel.querySelector(".sp-error"); if (n) { n.textContent = text; n.hidden = !text; } }
 
 // ------------------------------------------------------------------ controls

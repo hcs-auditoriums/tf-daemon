@@ -94,7 +94,9 @@ tf_daemon/
                    controls.js (channel tiles), minimap.js (their scrolling
                    row and minimap), console.js (sidebar), eq.js (EQ overlay),
                    range.js, rings.js, vocal.js, waterfall.js, eqedit.js (EQ
-                   editing on the spectrum), eqbar.js (EQ toolbar), strip.js +
+                   editing on the spectrum), eqhistory.js (its undo / compare),
+                   eqbar.js (EQ toolbar), live.js (no desk writes from a page
+                   that lost the connection), strip.js +
                    dyngraph.js (gain / gate / comp / sends panel), profiles.js (EQ profiles),
                    ringout.js (ring-out dialog), commands.js (its shortcuts and
                    palette commands)

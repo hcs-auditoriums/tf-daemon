@@ -67,7 +67,7 @@ PATHS = ["PEQ/On", "PEQ/Bank/HPF/On", "PEQ/Bank/HPF/Frequency"] + [
 ]
 
 
-def _band_of(path: str) -> str:
+def band_of(path: str) -> str:
     """The band (or the high-pass) a value belongs to; PEQ/On stands alone."""
     return path if path == "PEQ/On" else path.rsplit("/", 1)[0]
 
@@ -153,8 +153,8 @@ class AutoEQ:
             raise ValueError("auto EQ hasn't changed this channel")
         desk = self._writable()
         now = desk.eq_raw(index, PATHS)
-        theirs = {_band_of(p) for p in PATHS if now.get(p) not in (ch.known[p], ch.baseline[p])}
-        changes = [(p, v) for p, v in ch.baseline.items() if now.get(p) != v and _band_of(p) not in theirs]
+        theirs = {band_of(p) for p in PATHS if now.get(p) not in (ch.known[p], ch.baseline[p])}
+        changes = [(p, v) for p, v in ch.baseline.items() if now.get(p) != v and band_of(p) not in theirs]
         results = desk.write_eq(index, changes) if changes else []
         ch.known.update(changes)
         why = "put back the EQ from before auto"

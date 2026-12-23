@@ -214,6 +214,7 @@ function vocalItems() {
     items.push(el("p", ok ? "vp-note" : "vp-error", done.sent
       ? `${what} at ${when}: ${done.confirmed} of ${done.sent} change(s) confirmed by the desk`
         + (ok ? "." : ". Check the channel's EQ on the desk.")
+        + (done.kept ? ` ${done.kept} band${done.kept > 1 ? "s" : ""} changed since, left alone.` : "")
       : `${what} at ${when}: the desk already matched.`));
     if (done.action === "apply" && done.sent) {
       items.push(el("p", "vp-note", "The analyzer listens before the EQ, so the spectrum doesn't change; "
