@@ -46,6 +46,10 @@ Everything lives in `config.toml`; any missing key falls back to the defaults in
   `state_file`, `meter_poll_s`, `full_poll_s`. Interface and hosts are normally
   set on the `/qlxd` page (**Network…**); that choice is saved to `state_file`
   (default `qlxd_state.json` in the working directory) and overrides config.toml.
+- `[recording]`: `dir` (default `recordings` in the working directory) is the folder
+  takes go in, `min_free_gb` (2) the disk space recording leaves free. A track takes
+  about 0.5 GB an hour, all 34 about 18 GB: for long takes use a USB drive rather
+  than the SD card.
 - `[tf5]`: `source` (`device`, `demo`, `off`), `host` (console IP; `""` = off), `port` (49280), `username` /
   `password`, `poll_s`, `usb_patch`, `usb_post_fader` (default `false`: the USB
   Direct Outs are tapped before the fader; see Ring detection). With a host set, the server reads the TF5's

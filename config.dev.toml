@@ -10,6 +10,9 @@ port = 8080
 [qlxd]
 state_file = ".dev/qlxd_state.json"   # keep dev edits out of the real state file
 
+[recording]
+dir = ".dev/recordings"
+
 [vocal]
 enabled = true
 inputs = [0, 1]

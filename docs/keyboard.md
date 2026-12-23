@@ -4,7 +4,7 @@ Every page has the same keyboard: a few single-key shortcuts and a **command pal
 finds everything else by name. None of it works while you are typing or choosing in a field
 (the config editor, a number box, a dropdown, a slider), so a key never lands in the wrong
 place. The code is `tf_daemon/static/keys.js` (shared) and each page's own commands
-(`static/audio/commands.js`, the end of `rf.js` and `qlxd.js`).
+(`static/audio/commands.js`, the end of `rf.js`, `qlxd.js` and `record.js`).
 
 On a Mac, **Ctrl** below is **⌘**.
 
@@ -34,7 +34,7 @@ Commands with a shortcut show it on the right.
 | Shortcut | Command | Does |
 |---|---|---|
 | **Shift+→** / **Shift+←** | Next page / Previous page | the page tabs, in order, wrapping round |
-| | Go to Audio / RF / Wireless / Config | |
+| | Go to Audio / RF / Wireless / Record / Config | |
 | **?** | Keyboard shortcuts and commands | this list, on the page |
 | **F** | Full screen / Leave full screen | the browser's full screen (a tablet at the desk) |
 | | Reload page | |
@@ -79,6 +79,13 @@ Commands with a shortcut show it on the right.
 | Network settings | opens the network panel |
 | Rescan for receivers | |
 | Sort by … | each of the Sort choices |
+
+## Record page
+
+| Shortcut | Command | Does |
+|---|---|---|
+| **R** | Start recording / Stop recording… | stopping asks first |
+| | Record all inputs / Record no inputs | |
 
 ## Adding a command
 

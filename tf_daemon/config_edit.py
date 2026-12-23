@@ -28,6 +28,7 @@ TITLES = {
     "audio": "Audio input",
     "rf": "RF (tinySA)",
     "qlxd": "Wireless (QLX-D)",
+    "recording": "Recording",
     "dsp": "Analysis",
     "synth": "Demo audio",
     "server": "Server",

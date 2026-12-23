@@ -64,7 +64,7 @@ def test_parse_line_handles_quoted_names():
 def test_config_validation(tmp_path):
     cfg = make_config()
     assert cfg.tf5.host == "" and cfg.tf5.port == 49280
-    assert [m.name for m in build_modules(cfg)] == ["audio"]
+    assert [m.name for m in build_modules(cfg)] == ["audio", "record"]
     p = tmp_path / "c.toml"
     for bad in ("[tf5]\nport = 0\n", '[tf5]\nusb_patch = ["Aux 3"]\n', "[tf5]\npassword = 1234\n"):
         p.write_text(bad)
@@ -190,7 +190,7 @@ def test_unreachable_console_is_reported(tmp_path):
 def test_tf5_routes(console):
     cfg = make_config(tf5={"host": "127.0.0.1", "port": console.port})
     modules = build_modules(cfg)
-    assert [m.name for m in modules] == ["audio", "tf5"]
+    assert [m.name for m in modules] == ["audio", "tf5", "record"]
     app = create_app(cfg, modules)
     try:
         client = app.test_client()

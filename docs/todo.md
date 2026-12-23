@@ -14,8 +14,6 @@ once it ships or we drop it.
   The page only lists the inputs that come in over USB audio. Show the rest too, with
   their fader, EQ and strip controls, so the page covers the whole desk like StageMix.
   Channels with no USB audio just don't get the spectrum or ring detection.
-- **Multitrack recording tab.** A new page to record shows: each USB input channel to its
-  own track, with start / stop, levels while recording, and the takes listed for download.
 - **Home page of big mid-show alerts.** One glanceable page for during a performance:
   large warnings for low pack batteries, feedback / ringing (with the channel it's on), and
   anything else worth catching mid-show (e.g. RF dropouts or interference, a receiver or

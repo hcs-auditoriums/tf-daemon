@@ -61,6 +61,25 @@ Wireless Workbench: battery runtime and RF/antenna status of **Shure QLXD4**
 receivers found on a (link-local) network interface. Each is its own module; see
 [Architecture](architecture.md).
 
+## Multitrack recording
+
+The **Record** page (`/record`) records the USB inputs, each to its own mono 24-bit / 48 kHz
+WAV. Tick the inputs (all of them by default), name the take if you like and press **Record**
+(**R**); every input's level shows before and during the take, and *CLIP* stays up for 3 s.
+Recording runs on the server: closing the page doesn't stop it, and every open page shows it.
+
+Takes are listed below, newest first, to download as a ZIP or track by track, or delete. All
+tracks of a take start on the same sample, so they line up when dropped into a DAW at zero.
+
+- Up to 10 s of slow disk loses nothing. Beyond that the lost part is silence in every track,
+  and the take says how much.
+- Recording stops by itself when the disk is down to `recording.min_free_gb`, or after 8 h (the
+  longest a WAV can be).
+- If the desk's USB drops out the page says *No audio is arriving*; the take carries on when it
+  returns, without the time in between.
+- After a power cut the take is still there, marked *cut off*. Restarting or updating the
+  server ends the take cleanly.
+
 ## Ring detection
 
 Always on, nothing to set up. It watches every analyzed input: Main L/R all the

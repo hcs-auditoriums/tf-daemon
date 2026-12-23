@@ -51,6 +51,7 @@ def pytest_configure(config):
     cfg = (ROOT / "config.dev.toml").read_text()
     cfg = cfg.replace('".dev/qlxd_state.json"', f'"{tmp / "qlxd_state.json"}"')
     cfg = cfg.replace('".dev/eq_profiles.json"', f'"{tmp / "eq_profiles.json"}"')
+    cfg = cfg.replace('".dev/recordings"', f'"{tmp / "recordings"}"')
     (tmp / "config.toml").write_text(cfg)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
