@@ -38,6 +38,9 @@ class Source:
     name = "source"
     channels: int = 0
     samplerate: int = REQUIRED_SAMPLERATE
+    # Set by the engine: is the analysis falling behind? A simulation waits for it then (below);
+    # a device can't, its samples come when they come.
+    behind: Callable[[], bool] = staticmethod(lambda: False)
 
     def start(self, sink: Sink) -> None:
         raise NotImplementedError
@@ -55,7 +58,9 @@ class Source:
 
 
 class _PacedSource(Source):
-    """Runs a generator thread that emits blocks at wall-clock rate."""
+    """Runs a generator thread that emits blocks at wall-clock rate, or slower when the CPU is
+    too busy for that: simulated audio has no moment it must be heard at, so it waits for the
+    analysis instead of having parts of it skipped."""
 
     def __init__(self, channels: int, blocksize: int, samplerate: int = REQUIRED_SAMPLERATE) -> None:
         self.channels = channels
@@ -78,6 +83,9 @@ class _PacedSource(Source):
         period = self.blocksize / self.samplerate
         t_next = time.monotonic()
         while not self._stop.is_set():
+            if self.behind():
+                self._stop.wait(0.005)
+                continue
             self._fill(self._block)
             sink(self._block)
             t_next += period
