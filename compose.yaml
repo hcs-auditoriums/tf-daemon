@@ -24,7 +24,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # pytest in the container runs on every core (pytest-xdist); `-n 0` for serial / pdb.
+      # pytest in the container runs in parallel (pytest-xdist; how many: tests/conftest.py); `-n 0` for serial / pdb.
       PYTEST_ADDOPTS: -n auto --dist worksteal
     # watchfiles restarts the server (a whole new process, so the "open the
     # device once" rule holds) when anything under tf_daemon/ or the dev config

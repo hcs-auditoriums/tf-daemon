@@ -2,8 +2,8 @@
 
 The capture side (audio callback or synthetic generator thread) calls
 ``write_device_block`` with a full device block; only the analyzed columns are
-copied in. The analysis thread waits on ``wait_for`` and pulls the most recent
-frame with ``read_latest`` into a preallocated array. No allocation happens on
+copied in. The analysis thread waits on ``wait_for`` and pulls the frame it wants with
+``read_from`` (or the newest with ``read_latest``) into a preallocated array. No allocation happens on
 either path.
 """
 
@@ -85,18 +85,20 @@ class RingBuffer:
                         out[i, first:] = self._data[r, : n - first]
             return self._written
 
-    def read_from(self, start: int, out: np.ndarray) -> bool:
-        """Fill ``out`` (channels, n) with the frames from ``start`` on, counted like
-        ``written`` (they must have been written). False: already overwritten, ``out`` is untouched."""
+    def read_from(self, start: int, out: np.ndarray, rows: Sequence[int] | None = None) -> bool:
+        """Fill ``out`` (channels, n), or (len(rows), n) for only those rows, with the frames from
+        ``start`` on, counted like ``written`` (they must have been written). False: already
+        overwritten, ``out`` is untouched."""
         n = out.shape[1]
         with self._cond:
             if start < self._written - self.capacity:
                 return False
             at = (self._pos - (self._written - start)) % self.capacity
             first = min(n, self.capacity - at)
-            out[:, :first] = self._data[:, at : at + first]
-            if first < n:
-                out[:, first:] = self._data[:, : n - first]
+            for i, r in enumerate(range(len(self.columns)) if rows is None else rows):
+                out[i, :first] = self._data[r, at : at + first]
+                if first < n:
+                    out[i, first:] = self._data[r, : n - first]
             return True
 
     def close(self) -> None:

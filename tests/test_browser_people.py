@@ -1,6 +1,5 @@
 """Several devices on the pages at once, in the headless browser: each device is a browser context
-of its own. Against the demo server the tests share, so other tests' pages may be connected too:
-look for this test's own names, never for an exact count.
+of its own. On a demo server of the test's own: the shared one tells every page it is alone.
 """
 
 from __future__ import annotations
@@ -10,9 +9,8 @@ import uuid
 import pytest
 from helpers import live_url, open_page
 
-URL = live_url()
 pytest.importorskip("playwright.sync_api", reason="Playwright not installed (the dev image has it)")
-pytestmark = [pytest.mark.skipif(not URL, reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
+pytestmark = [pytest.mark.skipif(not live_url(), reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
 
 PHONES, IPAD, IPAD_UP = [(390, 844), (375, 667)], (1180, 745), (820, 1180)
 
@@ -43,7 +41,7 @@ def unique(name: str) -> str:
     return f"{name} {uuid.uuid4().hex[:6]}"
 
 
-def test_two_devices_see_each_other_and_a_rename(join):
+def test_two_devices_see_each_other_and_a_rename(own_server, join):
     first, second = unique("One"), unique("Two")
     a = join("/rf", first)
     b = join("/config", second)
@@ -70,8 +68,16 @@ SHOW = "document.querySelector('.people-btn').hidden = {}"
 @pytest.mark.parametrize("path", ["/", "/rf", "/qlxd", "/record", "/config"])
 @pytest.mark.parametrize("size", [*PHONES, IPAD, IPAD_UP], ids=["phone", "small-phone", "ipad", "ipad-upright"])
 def test_the_count_fits_the_top_bar(join, path, size):
-    join("/config", unique("Other"))
     pg = join(path, unique("Me"), size, touch=True)
+    here = {
+        "name": "Me",
+        "people": [{"name": "Me", "pages": [], "you": True}, {"name": "Other", "pages": ["RF"], "you": False}],
+        "changes": [],
+        "sweep": None,
+        "pin": {"available": True, "set": False, "unlocked": True},
+    }
+    pg.route("**/api/people/here", lambda r: r.fulfill(json=here))
+    pg.evaluate("import('/static/people.js').then((m) => m.refreshPeople())")
     btn = pg.locator(".people-btn")
     btn.wait_for(state="visible", timeout=20000)
     pg.wait_for_function("document.getElementById('conn').classList.contains('ok')", timeout=20000)
@@ -93,8 +99,7 @@ def test_the_count_fits_the_top_bar(join, path, size):
     assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
-def test_a_change_shows_who_made_it_on_the_other_device(join):
-    """Peak hold on the RF page: the demo sweep is left as it is (the tests share it)."""
+def test_a_change_shows_who_made_it_on_the_other_device(own_server, join):
     first = unique("Ring")
     a, b = join("/rf", first), join("/rf", unique("Booth"))
     with a.expect_response("**/api/rf/reset-peak"):
@@ -105,7 +110,7 @@ def test_a_change_shows_who_made_it_on_the_other_device(join):
     assert line.inner_text().startswith(f"{first} · RF peak hold reset")
 
 
-def test_the_audio_pages_peak_reset_is_a_request_too(join):
+def test_the_audio_pages_peak_reset_is_a_request_too(own_server, join):
     pg = join("/", unique("Peak"))
     pg.locator("#trace-menu summary").click()
     with pg.expect_response("**/api/audio/reset-peak", timeout=20000) as res:
@@ -114,7 +119,7 @@ def test_the_audio_pages_peak_reset_is_a_request_too(join):
 
 
 def test_the_rf_page_says_who_changed_the_sweep(join):
-    """The server's answer stood in for: a real change would disturb the shared demo sweep."""
+    """The server's answer stood in for: no change needed."""
     pg = join("/rf")
     sweep = {"name": "<i>iPad 2", "what": "RF sweep stopped", "age_s": 130, "you": False}
     pg.route(

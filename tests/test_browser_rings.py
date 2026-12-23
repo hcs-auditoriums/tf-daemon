@@ -1,19 +1,16 @@
 """Ignored rings in a real (headless) browser, two people at once: what one ignores the other
 sees and can restore. The ring is added to the page's own messages, at a frequency nothing in
-the demo rings at, so the other tests on the shared demo server keep their 2.5 kHz ring
-(fixtures in conftest.py).
+the demo rings at (fixtures in conftest.py).
 """
 
 from __future__ import annotations
 
 import json
-import urllib.request
 
 import pytest
 from helpers import live_url, open_page
 
-URL = live_url()
-pytestmark = [pytest.mark.skipif(not URL, reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
+pytestmark = [pytest.mark.skipif(not live_url(), reason="TF_DAEMON_URL not set (no live server)"), pytest.mark.slow]
 pytest.importorskip("playwright.sync_api", reason="Playwright not installed (the dev image has it)")
 
 HZ = 7000.0
@@ -45,15 +42,7 @@ def ring_unless_ignored(msg):
     msg["events"] = [] if HZ in msg["ignored"] else [RING]
 
 
-def restore():
-    body = json.dumps({"freq": HZ}).encode()
-    req = urllib.request.Request(
-        URL + "/api/audio/rings/unignore", data=body, headers={"Content-Type": "application/json"}
-    )
-    urllib.request.urlopen(req, timeout=5).read()
-
-
-def test_one_person_ignores_and_another_restores(page, browser):
+def test_one_person_ignores_and_another_restores(own_server, page, browser):
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
     try:
         other = ctx.new_page()
@@ -79,7 +68,6 @@ def test_one_person_ignores_and_another_restores(page, browser):
         ignore.wait_for(timeout=T)  # the ring is reported again
     finally:
         ctx.close()
-        restore()
 
 
 def test_ignored_line_stays_when_the_list_is_folded(page):

@@ -116,17 +116,22 @@ def update_files(tmp_path, monkeypatch):
 
 
 def _wait_final(client, timeout=5.0):
-    state = lambda: client.get("/api/system/update").get_json()  # noqa: E731
-    wait_until(lambda: not state()["running"], timeout=timeout)
-    return state()
+    seen = []
+
+    def final():
+        seen.append(client.get("/api/system/update").get_json())
+        return not seen[-1]["running"]
+
+    wait_until(final, timeout=timeout)
+    return seen[-1]
 
 
 @pytest.mark.slow
 def test_update_runs_one_at_a_time_and_reports_state(client_for, update_files, monkeypatch):
-    script = update_files / "update.sh"
+    script, go_on = update_files / "update.sh", update_files / "go-on"
     # Stands in for deploy/update.sh: same env contract, same state file.
     script.write_text(
-        'echo "remote=$UPDATE_REMOTE branch=$UPDATE_BRANCH"; sleep 1\n'
+        f'echo "remote=$UPDATE_REMOTE branch=$UPDATE_BRANCH"; while [ ! -e "{go_on}" ]; do sleep 0.05; done\n'
         'printf \'{"state": "up_to_date", "message": "already at abc", "pid": %d, "time": %d}\' $$ $(date +%s)'
         f" > {system.UPDATE_STATE}.new && mv {system.UPDATE_STATE}.new {system.UPDATE_STATE}\n"
     )
@@ -137,6 +142,7 @@ def test_update_runs_one_at_a_time_and_reports_state(client_for, update_files, m
     assert client.post("/api/system/update").status_code == 202
     assert client.post("/api/system/update").status_code == 409
     assert client.get("/api/system/update").get_json()["running"]
+    go_on.touch()
 
     s = _wait_final(client)
     assert (s["state"], s["message"], s["running"]) == ("up_to_date", "already at abc", False)

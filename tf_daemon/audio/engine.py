@@ -9,7 +9,10 @@ Threads:
   * capture   - PortAudio callback (or synthetic generator); only copies into
                 the ring buffer (and the recorder's, see add_block_tap).
   * analysis  - waits for a hop of new samples, runs one analyzer per active
-                input, encodes a binary frame and publishes it to the hub.
+                input, encodes a binary frame and publishes it to the hub. Hops are
+                a fixed number of samples apart whenever the thread gets to run: one
+                it reaches late is still analyzed as of its own time, so a busy CPU
+                doesn't change what the ring detector sees.
   * websocket - one per connected client (gunicorn gthread workers); each waits
                 on the hub for the latest frame. Slow clients skip frames.
 
@@ -129,6 +132,8 @@ class AudioEngine:
         self._seq = 0
         self._frames = 0
         self._skipped_hops = 0
+        self._target = self.n_fft  # the next hop to analyze ends here (counted like ring.written)
+        source.behind = lambda: self.ring.written - self._target > self.n_fft // 2
         self._proc_time_ewma = 0.0
         self._started_at: float | None = None
 
@@ -347,20 +352,24 @@ class AudioEngine:
     # ------------------------------------------------------------------ analysis thread
 
     def _run(self) -> None:
-        target = self.n_fft  # wait until one full frame exists
         last_err = 0.0
         while not self._stop.is_set():
             try:
-                written = self.ring.wait_for(target, timeout=0.5)
-                if written < target:
+                written = self.ring.wait_for(self._target, timeout=0.5)
+                if written < self._target:
                     continue
                 t0 = time.perf_counter()
                 with self._lock:
                     active = sorted(self._analyzers.items())
                     detectors = dict(self._detectors)
                 frame = self._frame[: len(active)]
-                self.ring.read_latest(frame, [i for i, _ in active])
-                stream_t, wall_t = written / self.analyzer.samplerate, time.time()
+                if not self.ring.read_from(self._target - self.n_fft, frame, [i for i, _ in active]):
+                    self._skipped_hops += (written - self._target) // self.hop  # already overwritten: to the newest
+                    self._target = written
+                    continue
+                # When this hop was heard: now, less what has been captured since.
+                fs = self.analyzer.samplerate
+                stream_t, wall_t = self._target / fs, time.time() - (written - self._target) / fs
                 for row, (index, an) in enumerate(active):
                     an.process(frame[row : row + 1])
                     det = detectors.get(index)
@@ -380,16 +389,16 @@ class AudioEngine:
                 self._proc_time_ewma += 0.05 * (dt - self._proc_time_ewma)
                 self._frames += 1
 
-                target += self.hop
-                if written - target > self.n_fft:  # fell behind: drop to the newest data
-                    self._skipped_hops += (written - target) // self.hop
-                    target = written + self.hop
+                self._target += self.hop
+                if written - self._target > self.n_fft:  # fell behind: drop to the newest data
+                    self._skipped_hops += (written - self._target) // self.hop
+                    self._target = written + self.hop
             except Exception:
                 # Never let one bad hop stop the analysis; log at most every 10 s.
                 if time.monotonic() - last_err > 10:
                     log.exception("Analysis error (continuing)")
                     last_err = time.monotonic()
-                target = self.ring.written + self.hop  # skip past the frame that failed
+                self._target = self.ring.written + self.hop  # skip past the frame that failed
                 self._stop.wait(0.05)
 
     def _publish(self, active: list[tuple[int, SpectrumAnalyzer]]) -> None:

@@ -110,7 +110,7 @@ def test_audio_device_unplug_and_replug(fast):
         sd.plugged = False  # unplug mid-stream: callbacks stop
         wait_until(lambda: not src.stats()["connected"])
         assert "stopped delivering audio" in src.stats()["error"] or "no input device" in src.stats()["error"]
-        assert not frames_flowing(engine, timeout=1.0)
+        wait_until(lambda: not frames_flowing(engine, timeout=1.0))  # once what was captured has been analyzed
 
         sd.plugged = True  # back again
         wait_until(lambda: src.stats()["connected"])

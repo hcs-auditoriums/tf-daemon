@@ -102,6 +102,30 @@ def test_runaway_feedback_is_growing():
     assert found_near(first, 1730, 2.0, kinds=("growing",))
 
 
+def growing_at(x, hop, settings=RingSettings()):
+    """When (s) 2.5 kHz was first called growing, or None. ``hop(i)``: hops until the next look
+    (more than 1: hops the engine skipped)."""
+    det, end, i = RingDetector(FS, HOP, settings), settings.n_fft, 0
+    while end <= len(x):
+        rings = det.process(x[end - settings.n_fft : end], end / FS)
+        if any(r["kind"] == "growing" and abs(r["freq"] - 2500) < 30 for r in rings):
+            return end / FS
+        end += HOP * hop(i)
+        i += 1
+    return None
+
+
+GAPS = {"every hop": lambda i: 1, "gaps": lambda i: 5 if i % 5 == 4 else 1, "irregular": lambda i: 1 + i * i % 3}
+
+
+@pytest.mark.parametrize("gaps", GAPS)
+def test_growth_is_seen_through_skipped_hops(gaps):
+    """A steady ring that takes off at 3 s, 12 dB/s: called growing within a second (two with hops missing)."""
+    x = noise(6, -60) + tone(6, 2500, lambda t: np.minimum(-45 + 12 * np.maximum(t - 3, 0), -6))
+    at = growing_at(x, GAPS[gaps])
+    assert at is not None and 3 < at <= (4.0 if gaps == "every hop" else 5.0)
+
+
 def test_ring_left_behind_after_each_phrase():
     """Bursts of programme excite a resonance that decays at 20 dB/s; the room dies at 120 dB/s."""
     t = np.arange(int(6 * FS)) / FS
@@ -125,11 +149,22 @@ def test_speech_through_a_loop_just_below_feedback():
 # ---------------------------------------------------------------- must not detect
 
 
+@pytest.mark.parametrize("gaps", GAPS)
+@pytest.mark.parametrize("step_db", [6, 11, 15, 200], ids=["6 dB", "11 dB", "15 dB", "starts"])
+def test_a_ring_that_steps_up_is_not_growing(step_db, gaps):
+    """A channel unmuted, an EQ band pushed, a tone switched on: louder at once, then steady.
+    (It was called growing, which the pages show as FEEDBACK for as long as the ring lasts.)"""
+    for at in (3.0, 3.02):  # the step at different places in the FFT frame
+        x = noise(6, -50) + tone(6, 2500, lambda t, at=at: np.where(t < at, -35 - step_db, -35))
+        assert growing_at(x, GAPS[gaps]) is None
+
+
 @pytest.mark.parametrize("seed", [3, 11])
 def test_speech_alone(seed):
     assert detect(speech(12, seed=seed)) == {}
 
 
+@pytest.mark.slow
 def test_reverberant_speech():
     assert detect(reverb(speech(12))) == {}
 
